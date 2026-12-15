@@ -2,21 +2,27 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
+
+const DEFAULT_PRESETS = [
+  '等一下马上来',
+  '宿舍不方便说话，打字交流~',
+  'AFK 暂离一下',
+  '麦克风静音中',
+  '哈哈哈',
+  '收到！',
+];
 
 const DEFAULTS = {
   // --- VRChat / OSC ---
   oscHost: '127.0.0.1',
   oscPort: 9000,
-  // Sending to a remote machine running VRChat (e.g. a VR PC) is supported:
-  // just change oscHost.
 
-  // --- HTTP server (what the phone talks to) ---
+  // --- HTTP & WebSocket server ---
   httpHost: '0.0.0.0',
   httpPort: 7712,
-  // UDP broadcast responder so the phone can auto-discover this PC
+  discoveryPort: 7713,
   enableDiscovery: true,
-  // Access token required from clients. Auto-generated on first run and
-  // persisted; override via config.json or AOST_TOKEN.
   token: '',
   requireToken: true,
 
@@ -25,21 +31,20 @@ const DEFAULTS = {
   maxLines: 9,
   sendNow: true,
   sfx: true,
-  // Minimum gap between outgoing chatbox messages (VRChat rate-limits hard).
-  minIntervalMs: 900,
-  // How long the typing indicator stays on after the last keystroke.
-  typingHoldMs: 3000,
+  // Minimum gap between outgoing OSC chatbox messages.
+  minIntervalMs: 1100,
+  // Delay between auto-split chunks of a long message.
+  chunkIntervalMs: 3200,
+  // How long the "..." typing indicator stays alive after the last keystroke.
+  typingHoldMs: 4000,
+  // Silent keep-alive refresh interval for Sticky / AFK mode.
+  stickyIntervalMs: 12000,
 
-  // --- Logging ---
+  // --- History & Presets ---
   historySize: 200,
+  presets: DEFAULT_PRESETS,
 };
 
-/**
- * Are we running as a Node SEA single-file executable?
- *
- * node:sea exists from Node 21; on plain "node src/index.js" it is present and
- * isSea() simply returns false, so this never throws in practice.
- */
 function isSeaMode() {
   try {
     const sea = require('node:sea');
@@ -49,13 +54,6 @@ function isSeaMode() {
   }
 }
 
-/**
- * Where does config.json live? Resolution order:
- *   1) AOST_CONFIG environment variable (absolute, or relative to the CWD)
- *   2) single-file exe (SEA): the directory the .exe sits in, so the exe can be
- *      dropped anywhere (e.g. a USB stick) and keeps its token beside it
- *   3) source checkout: pc-bridge/config.json (the historical behaviour)
- */
 function resolveConfigFile() {
   const fromEnv = process.env.AOST_CONFIG;
   if (fromEnv && String(fromEnv).trim()) return path.resolve(String(fromEnv).trim());
@@ -65,52 +63,93 @@ function resolveConfigFile() {
 
 const CONFIG_FILE = resolveConfigFile();
 
-/** Enumerate non-loopback IPv4 addresses so the phone can find us. */
+const VIRTUAL_IFACE_RE = /(vethernet|wsl|vmware|virtualbox|vbox|hyper-v|docker|br-|virbr|tailscale|zerotier|tun|tap|wg|nordlynx|clash|mihomo|sing-box|loopback|npcap)/i;
+
+function scoreInterface(name, address) {
+  let score = 0;
+  if (VIRTUAL_IFACE_RE.test(name)) score -= 100;
+  if (/^(192\.168\.)/.test(address)) score += 30;
+  else if (/^(10\.)/.test(address)) score += 20;
+  else if (/^(172\.(1[6-9]|2\d|3[01])\.)/.test(address)) score += 5;
+  else if (/^(169\.254\.)/.test(address)) score -= 200; // link-local APIPA
+  if (/(wi-?fi|wlan|wireless|以太网|ethernet|en0|eth0)/i.test(name)) score += 25;
+  return score;
+}
+
+/**
+ * Enumerate non-loopback IPv4 addresses sorted with physical LAN adapters first
+ * and virtual adapters (WSL / VMware / VPN / Hyper-V) last.
+ */
 function lanAddresses() {
   const out = [];
   const ifaces = os.networkInterfaces();
   for (const name of Object.keys(ifaces)) {
     for (const info of ifaces[name] || []) {
-      if (info.family === 'IPv4' && !info.internal) {
-        out.push({ iface: name, address: info.address, cidr: info.cidr });
-      }
+      if (info.family !== 'IPv4' || info.internal) continue;
+      if (info.address.startsWith('169.254.')) continue;
+      out.push({
+        iface: name,
+        address: info.address,
+        cidr: info.cidr,
+        virtual: VIRTUAL_IFACE_RE.test(name),
+        score: scoreInterface(name, info.address),
+      });
     }
   }
+  out.sort((a, b) => b.score - a.score || a.address.localeCompare(b.address));
   return out;
 }
 
 function randomToken() {
-  return require('crypto').randomBytes(16).toString('hex');
+  return crypto.randomBytes(16).toString('hex');
 }
 
-/**
- * Load configuration: defaults <- config.json <- environment variables.
- * Generates and persists an access token on first run.
- */
-function loadConfig(overrides = {}) {
-  let fileCfg = {};
-  if (fs.existsSync(CONFIG_FILE)) {
+function persistConfig(filePath, patch) {
+  let current = {};
+  if (fs.existsSync(filePath)) {
     try {
-      fileCfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+      current = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    } catch {
+      current = {};
+    }
+  }
+  const merged = { ...current, ...patch };
+  fs.writeFileSync(filePath, JSON.stringify(merged, null, 2) + '\n', 'utf8');
+  return merged;
+}
+
+function loadConfig(overrides = {}, configPath = CONFIG_FILE) {
+  let fileCfg = {};
+  if (fs.existsSync(configPath)) {
+    try {
+      fileCfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     } catch (err) {
       throw new Error('config.json is not valid JSON: ' + err.message);
     }
   }
 
-  const cfg = { ...DEFAULTS, ...fileCfg, ...overrides };
+  const cfg = {
+    ...DEFAULTS,
+    ...fileCfg,
+    ...overrides,
+    presets: Array.isArray(overrides.presets)
+      ? overrides.presets
+      : Array.isArray(fileCfg.presets)
+        ? fileCfg.presets
+        : [...DEFAULT_PRESETS],
+    _configPath: configPath,
+  };
 
-  // Environment overrides (handy for testing / multiple instances).
   if (process.env.AOST_PORT) cfg.httpPort = Number(process.env.AOST_PORT);
+  if (process.env.AOST_DISCOVERY_PORT) cfg.discoveryPort = Number(process.env.AOST_DISCOVERY_PORT);
   if (process.env.AOST_OSC_PORT) cfg.oscPort = Number(process.env.AOST_OSC_PORT);
   if (process.env.AOST_OSC_HOST) cfg.oscHost = process.env.AOST_OSC_HOST;
   if (process.env.AOST_TOKEN) cfg.token = process.env.AOST_TOKEN;
 
-  // First run: mint a token and write it back so it survives restarts.
   if (!cfg.token) {
     cfg.token = randomToken();
     try {
-      const merged = { ...fileCfg, token: cfg.token };
-      fs.writeFileSync(CONFIG_FILE, JSON.stringify(merged, null, 2) + '\n', 'utf8');
+      persistConfig(configPath, { token: cfg.token });
     } catch (err) {
       console.warn('[config] could not persist token:', err.message);
     }
@@ -119,4 +158,14 @@ function loadConfig(overrides = {}) {
   return cfg;
 }
 
-module.exports = { loadConfig, lanAddresses, randomToken, DEFAULTS, CONFIG_FILE, isSeaMode, resolveConfigFile };
+module.exports = {
+  loadConfig,
+  persistConfig,
+  lanAddresses,
+  randomToken,
+  DEFAULTS,
+  DEFAULT_PRESETS,
+  CONFIG_FILE,
+  isSeaMode,
+  resolveConfigFile,
+};

@@ -3,31 +3,61 @@
     <string name="app_name">AndroidOSCText</string>
 
     <string name="settings">连接设置</string>
-    <string name="connect">连接</string>
+    <string name="connect">验证并连接</string>
     <string name="send">发送</string>
-    <string name="typing_indicator">"..." 指示器</string>
+    <string name="clear_chatbox">清空</string>
+    <string name="resend">重发</string>
     <string name="sfx_label">提示音</string>
+    <string name="auto_typing_label">打字中</string>
+    <string name="auto_split_label">分段</string>
+    <string name="sticky_label">常驻</string>
 
-    <string name="discover">自动发现 PC</string>
-    <string name="discovering">正在搜索局域网内的 PC…</string>
-    <string name="discover_found">找到 %1$d 个 PC，已填入 %2$s</string>
-    <string name="discover_none">没找到 PC。请确认：电脑上桥接已启动、手机和电脑连同一个 Wi-Fi</string>
-    <string name="hint_host">PC 局域网 IP，例如 192.168.1.10</string>
-    <string name="hint_port">端口（默认 7712）</string>
-    <string name="hint_token">访问令牌</string>
-    <string name="hint_compose">输入要显示在 VRChat Chatbox 上的文字…</string>
+    <string name="discover">发现 PC</string>
+    <string name="paste_pair">粘贴配对</string>
+    <string name="discovering">正在搜索并探测可达的 PC…</string>
+    <string name="discover_found">找到 %1$d 个地址，已选可达地址 %2$s</string>
+    <string name="discover_none">没找到 PC。请确认：电脑桥接已启动且与手机在同一 Wi-Fi</string>
 
-    <string name="status_checking">正在检查连接…</string>
-    <string name="status_connected_config">已连接 %1$s:%2$d</string>
-    <string name="status_sending">发送中…</string>
+    <string name="hint_host">PC 局域网 IP</string>
+    <string name="hint_port">端口 7712</string>
+    <string name="hint_token">访问令牌（或直接粘贴 PC 配对链接）</string>
+    <string name="hint_compose">输入要显示在 VRChat Chatbox 的文字…</string>
+
+    <string name="status_checking">正在验证连接与令牌…</string>
+    <string name="status_connected_config">已验证 %1$s:%2$d</string>
+    <string name="status_live_config">实时已连接 %1$s:%2$d</string>
+    <string name="status_reconnecting">实时通道重连中…</string>
+    <string name="status_unauthorized">令牌无效，请在设置中填入正确令牌或扫码配对</string>
     <string name="status_sent">已发送</string>
     <string name="status_failed">连接失败：%1$s</string>
 
     <string name="counter_zero">0 / 144</string>
     <string name="counter_format">%1$d / %2$d</string>
     <string name="counter_lines_format">%1$d / %2$d · %3$d/%4$d 行</string>
+    <string name="counter_will_split">（将自动分段）</string>
 
-    <string name="toast_connected">连接成功</string>
+    <string name="sticky_active_prefix">常驻中：%1$s</string>
+    <string name="stop_sticky">停止</string>
+    <string name="chunk_progress">正在分段发送：第 %1$d / %2$d 段…</string>
+
+    <string name="preset_add_chip">+ 快捷语</string>
+    <string name="preset_add_title">新增快捷短语</string>
+    <string name="preset_add_hint">输入点击即发的常用语</string>
+    <string name="preset_delete_title">删除快捷短语？</string>
+    <string name="save">保存</string>
+    <string name="delete">删除</string>
+    <string name="cancel">取消</string>
+
+    <string name="history_title">最近发送（点文字回填，点右侧重发）</string>
+    <string name="clear_history">清空记录</string>
+    <string name="history_empty">暂无发送记录</string>
+
+    <string name="toast_connected">连接并验证成功</string>
+    <string name="toast_paired">已解析配对信息</string>
+    <string name="toast_pair_invalid">剪贴板中没有有效的配对链接（http://.../?token=... 或 aost://pair?...）</string>
+    <string name="toast_cleared">已静默清空 Chatbox</string>
+    <string name="toast_sticky_started">已开启常驻挂牌</string>
+    <string name="toast_sticky_stopped">已停止常驻</string>
+    <string name="toast_split_started">开始分段发送（共 %1$d 段）</string>
     <string name="toast_failed">失败：%1$s</string>
-    <string name="toast_typing_on">已显示输入指示器</string>
 </resources>

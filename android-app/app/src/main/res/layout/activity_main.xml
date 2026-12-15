@@ -4,16 +4,16 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0F1115"
+    android:background="#0D1017"
     android:padding="12dp">
 
-    <!-- Title row -->
+    <!-- Header -->
     <TextView
         android:id="@+id/titleLabel"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:text="@string/app_name"
-        android:textColor="#E6E9EF"
+        android:textColor="#EEF1F7"
         android:textSize="18sp"
         android:textStyle="bold"
         app:layout_constraintTop_toTopOf="parent"
@@ -22,8 +22,8 @@
 
     <ImageButton
         android:id="@+id/settingsToggle"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
+        android:layout_width="42dp"
+        android:layout_height="42dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/settings"
         android:src="@android:drawable/ic_menu_preferences"
@@ -36,19 +36,19 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:text="@string/status_checking"
-        android:textColor="#8A93A6"
+        android:textColor="#8B95AA"
         android:textSize="12sp"
         app:layout_constraintTop_toBottomOf="@id/titleLabel"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toStartOf="@id/settingsToggle" />
 
-    <!-- Collapsible connection settings -->
+    <!-- Collapsible Connection Panel -->
     <LinearLayout
         android:id="@+id/settingsPanel"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:background="#171A21"
+        android:layout_marginTop="8dp"
+        android:background="#151923"
         android:orientation="vertical"
         android:padding="12dp"
         android:visibility="gone"
@@ -56,91 +56,174 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
-        <EditText
-            android:id="@+id/hostField"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="#0C0E13"
-            android:hint="@string/hint_host"
-            android:inputType="text"
-            android:padding="10dp"
-            android:textColor="#E6E9EF"
-            android:textColorHint="#5A6274" />
+            android:orientation="horizontal">
 
-        <EditText
-            android:id="@+id/portField"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:background="#0C0E13"
-            android:hint="@string/hint_port"
-            android:inputType="number"
-            android:padding="10dp"
-            android:textColor="#E6E9EF"
-            android:textColorHint="#5A6274" />
+            <EditText
+                android:id="@+id/hostField"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="2"
+                android:background="#0A0D13"
+                android:hint="@string/hint_host"
+                android:inputType="text"
+                android:padding="10dp"
+                android:textColor="#EEF1F7"
+                android:textColorHint="#5A6274" />
+
+            <EditText
+                android:id="@+id/portField"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="#0A0D13"
+                android:hint="@string/hint_port"
+                android:inputType="number"
+                android:padding="10dp"
+                android:textColor="#EEF1F7"
+                android:textColorHint="#5A6274" />
+        </LinearLayout>
 
         <EditText
             android:id="@+id/tokenField"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:background="#0C0E13"
+            android:background="#0A0D13"
             android:hint="@string/hint_token"
             android:inputType="textPassword"
             android:padding="10dp"
-            android:textColor="#E6E9EF"
+            android:textColor="#EEF1F7"
             android:textColorHint="#5A6274" />
-
-        <Button
-            android:id="@+id/discoverButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:backgroundTint="#2E7D5B"
-            android:text="@string/discover" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <Switch
-                android:id="@+id/sfxSwitch"
+            <Button
+                android:id="@+id/discoverButton"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="@string/sfx_label"
-                android:textColor="#8A93A6" />
+                android:backgroundTint="#246B50"
+                android:text="@string/discover"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/pastePairButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#273145"
+                android:text="@string/paste_pair"
+                android:textSize="13sp" />
 
             <Button
                 android:id="@+id/connectButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/connect" />
+                android:layout_marginStart="6dp"
+                android:backgroundTint="#4C8DFF"
+                android:text="@string/connect"
+                android:textSize="13sp" />
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Compose area -->
+    <!-- Active Sticky Keep-Alive Banner -->
+    <LinearLayout
+        android:id="@+id/stickyBanner"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="#241D35"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp"
+        android:visibility="gone"
+        app:layout_constraintTop_toBottomOf="@id/settingsPanel"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <TextView
+            android:id="@+id/stickyText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#E2D4FF"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/stopStickyButton"
+            style="?android:attr/buttonBarButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="10dp"
+            android:text="@string/stop_sticky"
+            android:textColor="#D2A8FF"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Multi-chunk progress banner -->
+    <TextView
+        android:id="@+id/chunkBanner"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:background="#1A263F"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp"
+        android:textColor="#B7D2FF"
+        android:textSize="12sp"
+        android:visibility="gone"
+        app:layout_constraintTop_toBottomOf="@id/stickyBanner"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- Horizontal Quick Phrase Chips -->
+    <HorizontalScrollView
+        android:id="@+id/presetScroll"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:scrollbars="none"
+        app:layout_constraintTop_toBottomOf="@id/chunkBanner"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/presetChipGroup"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:singleLine="true" />
+    </HorizontalScrollView>
+
+    <!-- Compose Box -->
     <EditText
         android:id="@+id/composeBox"
         android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:layout_marginTop="10dp"
-        android:background="#171A21"
+        android:layout_height="112dp"
+        android:layout_marginTop="8dp"
+        android:background="#151923"
         android:gravity="top|start"
         android:hint="@string/hint_compose"
-        android:imeOptions="actionSend"
         android:inputType="textMultiLine|textCapSentences"
         android:maxLines="9"
         android:padding="12dp"
         android:scrollbars="vertical"
-        android:textColor="#E6E9EF"
+        android:textColor="#EEF1F7"
         android:textColorHint="#5A6274"
         android:textSize="16sp"
-        app:layout_constraintTop_toBottomOf="@id/settingsPanel"
-        app:layout_constraintBottom_toTopOf="@id/countLabel"
+        app:layout_constraintTop_toBottomOf="@id/presetScroll"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
@@ -148,52 +231,141 @@
         android:id="@+id/countLabel"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="4dp"
         android:text="@string/counter_zero"
-        android:textColor="#8A93A6"
+        android:textColor="#8B95AA"
         android:textSize="12sp"
-        app:layout_constraintBottom_toTopOf="@id/buttonRow"
+        app:layout_constraintTop_toBottomOf="@id/composeBox"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
+    <!-- Feature toggles -->
+    <LinearLayout
+        android:id="@+id/toggleRow"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:orientation="horizontal"
+        app:layout_constraintTop_toBottomOf="@id/countLabel"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <CheckBox
+            android:id="@+id/sfxSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/sfx_label"
+            android:textColor="#B4BDCE"
+            android:textSize="12sp" />
+
+        <CheckBox
+            android:id="@+id/autoTypingSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:text="@string/auto_typing_label"
+            android:textColor="#B4BDCE"
+            android:textSize="12sp" />
+
+        <CheckBox
+            android:id="@+id/autoSplitSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:text="@string/auto_split_label"
+            android:textColor="#B4BDCE"
+            android:textSize="12sp" />
+
+        <CheckBox
+            android:id="@+id/stickySwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:text="@string/sticky_label"
+            android:textColor="#B4BDCE"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Action Buttons -->
     <LinearLayout
         android:id="@+id/buttonRow"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="4dp"
         android:orientation="horizontal"
-        app:layout_constraintBottom_toTopOf="@id/logLabel"
+        app:layout_constraintTop_toBottomOf="@id/toggleRow"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
         <Button
-            android:id="@+id/typingButton"
-            android:layout_width="0dp"
+            android:id="@+id/clearButton"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:backgroundTint="#232935"
-            android:text="@string/typing_indicator" />
+            android:backgroundTint="#3A2024"
+            android:text="@string/clear_chatbox"
+            android:textColor="#FF948E" />
 
         <Button
             android:id="@+id/sendButton"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:layout_weight="2"
+            android:layout_weight="1"
             android:backgroundTint="#4C8DFF"
             android:text="@string/send"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/logLabel"
+    <!-- History Header -->
+    <LinearLayout
+        android:id="@+id/historyHeader"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:maxLines="4"
-        android:ellipsize="start"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        app:layout_constraintTop_toBottomOf="@id/buttonRow"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/history_title"
+            android:textColor="#8B95AA"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/clearHistoryButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:padding="4dp"
+            android:text="@string/clear_history"
+            android:textColor="#5A6A85"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/historyEmpty"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center"
+        android:text="@string/history_empty"
         android:textColor="#5A6274"
-        android:textSize="12sp"
+        android:textSize="13sp"
+        app:layout_constraintTop_toBottomOf="@id/historyHeader"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/historyRecycler"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:layout_marginTop="4dp"
+        app:layout_constraintTop_toBottomOf="@id/historyHeader"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />

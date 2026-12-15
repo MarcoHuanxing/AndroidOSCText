@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * AndroidOSCText — PC bridge entrypoint.
+ * AndroidOSCText v2 — PC bridge entrypoint.
  *
- * Phone (LAN) --HTTP--> this process --OSC/UDP--> VRChat chatbox
+ * Phone (LAN HTTP + WebSocket) --> PC Bridge --> VRChat OSC Chatbox (UDP 9000)
  */
 
 const os = require('os');
@@ -11,75 +11,120 @@ const { loadConfig, lanAddresses, CONFIG_FILE, isSeaMode } = require('./config')
 const { Chatbox } = require('./chatbox');
 const { createServer } = require('./server');
 const { createDiscoveryResponder } = require('./discovery');
+const qrcode = require('./qrcode');
 const { version: VERSION } = require('../package.json');
 
-const WINDOW_TITLE = 'AndroidOSCText 桥接 · Chatbox Bridge';
+const WINDOW_TITLE = 'AndroidOSCText v' + VERSION + ' · VRChat Chatbox 桥接';
 
 const USAGE = [
   'AndroidOSCText PC 桥接 v' + VERSION,
   '',
   '用法:',
-  '  aost-bridge                 启动桥接（HTTP 0.0.0.0:7712 → OSC 127.0.0.1:9000）',
-  '  aost-bridge --version       打印版本号后退出',
-  '  aost-bridge --help          打印这份帮助后退出',
-  '  aost-bridge --say <文本>    前台发送一条消息后退出（自检 / 脚本用）',
+  '  aost-bridge                     启动桥接服务并打印扫码配对二维码',
+  '  aost-bridge --say <文本>        直发单条 OSC 消息后退出（不占 HTTP 端口，可与主程序并行）',
+  '  aost-bridge --say-silent <文本> 静音直发单条 OSC 消息（sfx=false）',
+  '  aost-bridge --clear             静默清空 VRChat Chatbox 后退出',
+  '  aost-bridge --no-qr             启动时不打印终端二维码',
+  '  aost-bridge --version           打印版本号后退出',
+  '  aost-bridge --help              打印帮助后退出',
   '',
-  '配置文件查找顺序:',
-  '  1) 环境变量 AOST_CONFIG 指定的路径',
-  '  2) 单文件 exe 运行时: exe 同目录下的 config.json',
-  '  3) 源码运行 (node src/index.js) 时: pc-bridge/config.json',
-  '首次运行会自动生成访问令牌并写回 config.json。',
-  '',
-  '环境变量: AOST_CONFIG / AOST_PORT / AOST_OSC_HOST / AOST_OSC_PORT / AOST_TOKEN',
+  '环境变量: AOST_CONFIG / AOST_PORT / AOST_DISCOVERY_PORT / AOST_OSC_HOST / AOST_OSC_PORT / AOST_TOKEN',
 ].join('\n');
 
-function banner(cfg) {
+function banner(cfg, showQr) {
   const addrs = lanAddresses();
-  const line = '='.repeat(64);
+  const primary = addrs[0] ? addrs[0].address : null;
+  const line = '='.repeat(66);
+
   console.log(line);
-  console.log('  AndroidOSCText  ·  手机 -> VRChat Chatbox 桥接');
+  console.log('  AndroidOSCText v' + VERSION + '  ·  手机 -> VRChat Chatbox 桥接');
   console.log(line);
-  console.log('  版本        : ' + VERSION);
   console.log('  运行方式    : ' + (isSeaMode() ? '单文件 exe（免安装 Node）' : '源码 (node src/index.js)'));
   console.log('  本机名      : ' + os.hostname());
   console.log('  OSC 目标    : ' + cfg.oscHost + ':' + cfg.oscPort + '  (VRChat)');
-  console.log('  HTTP 监听   : ' + cfg.httpHost + ':' + cfg.httpPort);
+  console.log('  服务监听    : HTTP/WS ' + cfg.httpHost + ':' + cfg.httpPort);
   console.log('  配置文件    : ' + CONFIG_FILE);
   console.log('');
-  console.log('  手机请访问以下任一地址：');
+  console.log('  电脑端访问  : http://127.0.0.1:' + cfg.httpPort + '  （含网页二维码切换）');
   if (addrs.length === 0) {
-    console.log('    (未检测到局域网 IPv4 地址)');
+    console.log('  局域网地址  : (未检测到局域网 IPv4 地址)');
   } else {
+    console.log('  手机端地址（已优先排序物理网卡）：');
     for (const a of addrs) {
-      console.log('    http://' + a.address + ':' + cfg.httpPort + '    [' + a.iface + ']');
+      const tag = a.virtual ? ' · 虚拟网卡' : '';
+      console.log('    http://' + a.address + ':' + cfg.httpPort + '    [' + a.iface + tag + ']');
     }
   }
   console.log('');
   console.log('  访问令牌    : ' + cfg.token);
-  if (cfg.requireToken) {
-    console.log('  (手机端首次连接需要填写这个令牌)');
+  console.log('  限制参数    : ' + cfg.maxChars + ' 字符 / ' + cfg.maxLines + ' 行 / 最小间隔 ' + cfg.minIntervalMs + 'ms');
+
+  if (showQr && primary) {
+    const pairUrl = 'http://' + primary + ':' + cfg.httpPort + '/' + (cfg.requireToken ? '?token=' + encodeURIComponent(cfg.token) : '');
+    console.log('');
+    console.log('  📱 手机相机扫码即连（免输令牌，对应 ' + primary + '）：');
+    console.log('');
+    try {
+      const qrArt = qrcode.renderTerminal(pairUrl, { quiet: 2, invert: true });
+      for (const row of qrArt.split('\n')) console.log('    ' + row);
+    } catch (err) {
+      console.log('    (二维码生成失败: ' + err.message + ')');
+    }
   }
   console.log('');
-  console.log('  限制        : ' + cfg.maxChars + ' 字符 / ' + cfg.maxLines + ' 行 / ' +
-              '最小间隔 ' + cfg.minIntervalMs + 'ms');
   console.log(line);
-  console.log('');
 }
 
-async function main() {
+/** One-shot CLI direct OSC commands: NEVER bind HTTP 7712 or UDP 7713! */
+async function runOneShot(cfg, args) {
+  const chatbox = new Chatbox({
+    host: cfg.oscHost,
+    port: cfg.oscPort,
+    maxChars: cfg.maxChars,
+    maxLines: cfg.maxLines,
+    minIntervalMs: 0,
+  });
+  await chatbox.open();
+  try {
+    if (args.includes('--clear')) {
+      const r = await chatbox.clear();
+      console.log('[clear] sent ' + r.bytes + ' bytes to ' + cfg.oscHost + ':' + cfg.oscPort);
+      return;
+    }
+    const silentIdx = args.indexOf('--say-silent');
+    const sayIdx = silentIdx !== -1 ? silentIdx : args.indexOf('--say');
+    const sfx = silentIdx === -1;
+    const text = args.slice(sayIdx + 1).join(' ');
+    const r = await chatbox.send(text, { sfx, sendNow: true });
+    console.log('[say] sent ' + r.bytes + ' bytes (sfx=' + r.sfx + '): ' + r.text);
+  } finally {
+    chatbox.close();
+  }
+}
+
+async function main(args = userArgs()) {
   const cfg = loadConfig();
+
+  // Direct CLI commands skip HTTP/discovery server startup completely
+  if (args.includes('--say') || args.includes('--say-silent') || args.includes('--clear')) {
+    await runOneShot(cfg, args);
+    return;
+  }
+
   const chatbox = new Chatbox({
     host: cfg.oscHost,
     port: cfg.oscPort,
     maxChars: cfg.maxChars,
     maxLines: cfg.maxLines,
     minIntervalMs: cfg.minIntervalMs,
+    chunkIntervalMs: cfg.chunkIntervalMs,
     typingHoldMs: cfg.typingHoldMs,
+    stickyIntervalMs: cfg.stickyIntervalMs,
   });
+  chatbox.on('error', (err) => console.error('[osc] socket error:', err.message));
   await chatbox.open();
 
   const { server } = createServer(cfg, chatbox);
-
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.httpPort, cfg.httpHost, resolve);
@@ -94,24 +139,7 @@ async function main() {
     }
   }
 
-  banner(cfg);
-
-  // One-shot CLI mode: "node src/index.js --say hello"
-  const sayIdx = process.argv.indexOf('--say');
-  if (sayIdx !== -1) {
-    const text = process.argv.slice(sayIdx + 1).join(' ');
-    try {
-      const r = await chatbox.send(text);
-      console.log('[say] sent ' + r.bytes + ' bytes: ' + r.text);
-    } catch (err) {
-      console.error('[say] failed:', err.message);
-      process.exitCode = 1;
-    }
-    chatbox.close();
-    if (discovery) discovery.close();
-    server.close();
-    return;
-  }
+  banner(cfg, !args.includes('--no-qr'));
 
   const shutdown = (signal) => {
     console.log('');
@@ -125,8 +153,6 @@ async function main() {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
-/** Split argv into flags and payload, tolerating the SEA shape
- *  (argv = [exePath, exePath, ...userArgs]) and plain node (argv[1] = script). */
 function userArgs(argv = process.argv) {
   return argv.slice(2);
 }
@@ -134,21 +160,18 @@ function userArgs(argv = process.argv) {
 if (require.main === module) {
   const args = userArgs();
   if (args.includes('--version') || args.includes('-v')) {
-    // No process.exit(): let stdout drain so piping into a file never truncates.
     console.log(VERSION);
   } else if (args.includes('--help') || args.includes('-h')) {
     console.log(USAGE);
   } else {
     try {
       process.title = WINDOW_TITLE;
-    } catch {
-      // Some hosts refuse title changes; purely cosmetic.
-    }
-    main().catch((err) => {
+    } catch { /* cosmetic */ }
+    main(args).catch((err) => {
       console.error('[fatal]', err.message);
       process.exit(1);
     });
   }
 }
 
-module.exports = { main, VERSION, USAGE };
+module.exports = { main, runOneShot, VERSION, USAGE };

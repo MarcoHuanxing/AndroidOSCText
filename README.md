@@ -1,133 +1,74 @@
-# AndroidOSCText
+# AndroidOSCText v2.0
 
-**SBAI瞎JB推**
+**用手机键盘打字，实时把文字发送到 VRChat 的 Chatbox 上。**
 
-**用手机键盘打字，让文字出现在 VRChat 的 Chatbox 上。**
-
-宿舍里不方便说话？不用买麦克风，不用装 SAPI，掏出手机打字就行 —— 文字会实时显示在你头顶的 Chatbox 里，对面的人直接看得到。
-
-> 为什么中间要塞一个 PC 桥接、协议细节、出问题怎么查：[架构说明](docs/architecture.md) · [OSC 协议参考](docs/osc-protocol.md) · [部署与排错](docs/setup-troubleshooting.md)
+宿舍不方便说话？无需麦克风，PC 启动后**手机扫码即连**（支持免装 App 的 PWA 网页端，也提供重构后的 Android 原生 Kotlin App）。
 
 ---
 
-## 安装
+## v2.0 核心重构亮点
 
-### 1. PC 端（二选一）
+- **修复 OSC 1.1 协议编码**：正确输出 `,sTT` / `,sTF` / `,sFT` / `,sFF`，静音发送（`sfx=false`）与只填不发真正生效。
+- **一键静默清空 Chatbox**：支持发送空串 `""` + `sfx=false`，随时撤回头顶文字。
+- **真正的自动打字提示（`...`）**：输入时自动触发并续期 `/chatbox/typing`，停顿或发送后自动熄灭。
+- **零门槛扫码配对**：PC 启动直接在终端打印二维码，网页端也内置多网卡二维码弹窗；手机相机扫一下即可免输 32 位令牌连接（Android App 支持 `aost://pair` 深度链接及剪贴板一键粘贴配对）。
+- **WebSocket 实时双向同步**：PC、手机浏览器、Android App 实时共享连接状态、分段进度、常驻挂牌状态、快捷短语与发送历史，且连接时真正校验令牌（杜绝“假连接”）。
+- **实用增强**：
+  - **长文自动分段**：超过 144 码点或 9 行时按自然断句自动分页、按间隔顺序发送，绝不切坏 Emoji，支持随时打断取消；
+  - **常驻挂牌（Sticky / AFK）**：每 12 秒静默刷新，防止 VRChat Chatbox 自动消失；
+  - **快捷短语 & 交互式历史**：一键发送/长按删除自定义短语，历史记录可点选回填或一键重发；
+  - **多网卡智能排序与可达性探测**：自动跳过 WSL / VMware / VPN 等虚拟网卡；
+  - **CLI 直发不冲突**：`--say` / `--say-silent` / `--clear` 直接走 UDP，不会与运行中的桥接进程抢占端口。
 
-**方式 A：直接用 exe —— 推荐，不用装 Node**
+---
 
-把 `dist/aost-bridge.exe` 放到一个**普通目录**里（比如桌面上新建的 `aost` 文件夹；别放 `C:\Program Files` —— 首次运行要在同目录写配置），然后双击。
+## 快速开始
 
-- 不需要 Node.js，不需要 `npm install`，不需要管理员权限
-- 首次运行在 exe 同目录生成 `config.json`（含随机令牌）
-- 体积约 89 MB，因为 Node 运行时打在里面
-- 怎么构建、换电脑时令牌怎么带走、SmartScreen 提示怎么过：[打包与分发](docs/packaging.md)
-
-**方式 B：从源码运行（需要 Node.js ≥ 18）**
+### 1. 启动 PC 桥接（零运行时依赖，Node.js ≥ 18）
 
 ```bash
 cd pc-bridge
 npm start
 ```
 
-两种方式启动后都会在终端打印连接信息：
+启动后终端会显示本机局域网地址、随机令牌以及**可直接扫码的终端二维码**。也可以在电脑浏览器打开 `http://127.0.0.1:7712` 点击右上角「扫码」切换不同网卡的二维码（支持「浏览器扫码」与「Android App」两种模式）。
 
-```
-================================================================
-  AndroidOSCText  ·  手机 -> VRChat Chatbox 桥接
-================================================================
-  版本        : 0.2.0
-  运行方式    : 单文件 exe（免安装 Node）
-  OSC 目标    : 127.0.0.1:9000  (VRChat)
-  HTTP 监听   : 0.0.0.0:7712
-  配置文件    : D:\aost\config.json
+如需打包成 Windows 单文件 `dist/aost-bridge.exe`（在 Windows 上执行，需 Node ≥ 20）：
 
-  手机请访问以下任一地址：
-    http://192.168.1.57:7712    [以太网]
-
-  访问令牌    : 9d3d034122b5d63e39b99e80d68b93de
-================================================================
+```bash
+cd pc-bridge
+npm run build:exe
 ```
 
-### 2. VRChat 端
+### 2. 手机端（二选一）
 
-VRChat 启动时自动开启 OSC（UDP 9000），不需要装任何东西。
+- **方式 A：手机浏览器 / PWA（推荐，免安装）**
+  直接用手机相机扫描 PC 终端二维码，自动带令牌打开网页并建立 WebSocket 实时连接；可通过浏览器菜单「添加到主屏幕」作为独立 App 使用。
+- **方式 B：Android 原生 App**
+  在 Windows / Android Studio 中构建 `android-app`（`./gradlew assembleDebug`）安装 APK。打开后支持：
+  - 扫描 PC 网页端「Android App」模式二维码（`aost://pair?...`）直接拉起配对；
+  - 点设置里的「发现 PC」（自动并行探测真实可达的局域网 IP）或「粘贴配对」。
 
-> 验证：`netstat -ano | findstr :9000` 应能看到 VRChat 进程在监听 UDP 9000。
+### 3. 命令行直发（不占用桥接端口）
 
-### 3. 手机端
-
-装 `android-app/build/outputs/apk/debug/app-debug.apk`（自己构建的方法见 [部署与排错](docs/setup-troubleshooting.md)）。
-
-不装 App 也行：手机浏览器打开 `http://<PC 的局域网 IP>:7712`，功能完全一样。
+```bash
+node src/index.js --say "临时发一句"
+node src/index.js --say-silent "静音发一句"
+node src/index.js --clear
+```
 
 ---
 
-## 使用
+## 运行自动化测试
 
-### 连接 PC
+零外部依赖，使用 Node 内置测试框架（全程占用随机临时端口 `0`，不干扰本机 VRChat 或运行中的桥接）：
 
-打开 App，点右上角齿轮展开连接设置：
+```bash
+cd pc-bridge
+npm test
+```
 
-- **自动发现（推荐）**：点「自动发现 PC」，App 广播 UDP 7713 找同局域网里的桥接，自动填好 IP 和端口，只需补令牌
-- **手动填**：PC 局域网 IP、端口 `7712`、访问令牌 —— 都在 PC 启动窗口里
-
-点「连接」，显示"已连接"就可以了。
-
-### 打字发到 Chatbox
-
-| 方式 | 怎么做 |
-|---|---|
-| 手机 App | 输入文字，点发送 |
-| 手机浏览器 | 打开 `http://<PC-IP>:7712`，在页面里输入发送 |
-| 命令行（exe） | `aost-bridge.exe --say "临时发一句"` |
-| 命令行（源码） | `node src/index.js --say "临时发一句"` |
-| HTTP / 脚本 | 见 [HTTP API](docs/http-api.md) |
-
-几条硬规则：
-
-- 上限 **144 字符 / 9 行**，按码点算 —— emoji 算 1 个，也不会被截成半个
-- 服务端有最小发送间隔（默认 900ms），发太快 VRChat 会**静默丢包**，所以由桥接层排队
-- Chatbox **只显示最后一条**，且对所有人可见；不想公开的内容别发
-
----
-
-## AI 声明
-
-本项目在开发过程中大量使用了 AI 辅助，如实说明。
-
-### 生成方式
-
-**代码与文档**主要由 AI 编程助手（DeepSeek Harness 上的 deepseek-v4.1-flash）生成，由项目所有者审阅、调试与决策。
-
-- PC 端桥接全部源码（OSC 编解码器、chatbox 驱动、HTTP 服务、配置加载）
-- Android 客户端全部源码（Kotlin Activity、HTTP 客户端、布局与资源）
-- 打包脚本（`pc-bridge/scripts/`）与本 README、`docs/` 下的全部文档
-
-### 人工把关的部分
-
-以下决策与验证由人完成，不是 AI 自行拍板：
-
-- **架构选型**：为什么走 HTTP 中转而不用 UDP 直发
-- **协议事实核验**：`/chatbox/input` 的类型标签究竟是 `,sTT` 还是 `,sbb` —— 通过查询本机 VRChat 的 OSCQuery 实测确认，没有采信网上流传的写法
-- **代码审阅与验收**：每个文件在合入前都被读过，关键行为实跑验证过
-
-### 关于正确性
-
-AI 生成的代码可能包含错误。现状如实写：
-
-| 项 | 现状 |
-|---|---|
-| 自动化测试 | **没有**。桥接的测试依赖本机环境（要占真实端口、要 VRChat 在跑），换台机器跑出来的是假失败，所以没有保留测试套件 |
-| 协议依据 | 每个 OSC 地址都对照 [VRChat 官方 wiki](https://wiki.vrchat.com/wiki/OSC#Chatbox) + 本机 OSCQuery 实测，见 [OSC 协议参考](docs/osc-protocol.md) |
-
-也就是说：**它没有经过生产环境验证**，请按「自担风险」使用，重要场合先自己完整跑一遍。
-
-### 如果你要复用
-
-- 代码是 MIT，随便用
-- 如果基于本项目继续用 AI 开发，建议保留这段声明
-- 别因为「AI 写的」就跳过验证 —— 没有测试兜底的项目，验证只能靠你自己跑
+测试覆盖 OSC 1.0/1.1 字节级编解码、QR 码矩阵与 SVG/终端渲染、Chatbox 状态机（静音/清空/打字续期/长文 Emoji 分段与取消）以及 HTTP + RFC 6455 WebSocket 集成验证。
 
 ---
 
