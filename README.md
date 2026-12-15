@@ -24,7 +24,18 @@
 
 ## 快速开始
 
-### 1. 启动 PC 桥接（零运行时依赖，Node.js ≥ 18）
+### 方式一：直接下载预编译成品（推荐）
+
+前往 [GitHub Releases](https://github.com/MarcoHuanxing/AndroidOSCText/releases/latest) 下载最新版本：
+
+- **PC 端（Windows）**：下载 `aost-bridge-<版本>-win-x64.exe` 放到普通目录（如桌面新建的 `aost` 文件夹，**不要放 `C:\Program Files`**，首次运行会在同目录生成 `config.json`），双击运行即可，无需安装 Node.js。
+- **手机端（二选一）**：
+  - **免安装 PWA（推荐）**：直接用手机相机扫描 PC 终端二维码，自动带令牌打开网页并建立 WebSocket 实时连接；可通过浏览器菜单「添加到主屏幕」作为独立 App 使用。
+  - **Android 原生 App**：下载 `AndroidOSCText-<版本>.apk` 安装；支持扫描 PC 网页端「Android App」模式二维码（`aost://pair?...`）一键配对，或在设置里点「发现 PC」/「粘贴配对」。
+
+### 方式二：从源码运行
+
+#### 1. 启动 PC 桥接（零运行时依赖，Node.js ≥ 18）
 
 ```bash
 cd pc-bridge
@@ -33,21 +44,19 @@ npm start
 
 启动后终端会显示本机局域网地址、随机令牌以及**可直接扫码的终端二维码**。也可以在电脑浏览器打开 `http://127.0.0.1:7712` 点击右上角「扫码」切换不同网卡的二维码（支持「浏览器扫码」与「Android App」两种模式）。
 
-如需打包成 Windows 单文件 `dist/aost-bridge.exe`（在 Windows 上执行，需 Node ≥ 20）：
+如需在 Windows 本机打包单文件 `dist/aost-bridge.exe`（需 Node ≥ 20）：
 
 ```bash
 cd pc-bridge
 npm run build:exe
 ```
 
-### 2. 手机端（二选一）
+#### 2. 本地构建 Android APK
 
-- **方式 A：手机浏览器 / PWA（推荐，免安装）**
-  直接用手机相机扫描 PC 终端二维码，自动带令牌打开网页并建立 WebSocket 实时连接；可通过浏览器菜单「添加到主屏幕」作为独立 App 使用。
-- **方式 B：Android 原生 App**
-  在 Windows / Android Studio 中构建 `android-app`（`./gradlew assembleDebug`）安装 APK。打开后支持：
-  - 扫描 PC 网页端「Android App」模式二维码（`aost://pair?...`）直接拉起配对；
-  - 点设置里的「发现 PC」（自动并行探测真实可达的局域网 IP）或「粘贴配对」。
+```bash
+cd android-app
+./gradlew assembleDebug
+```
 
 ### 3. 命令行直发（不占用桥接端口）
 
@@ -56,6 +65,15 @@ node src/index.js --say "临时发一句"
 node src/index.js --say-silent "静音发一句"
 node src/index.js --clear
 ```
+
+---
+
+## CI 自动构建与发布
+
+本项目已配置 GitHub Actions 工作流：
+
+- **持续集成（`.github/workflows/ci.yml`）**：每次推送或 PR 到 `main` 时自动运行 PC 桥接单元测试、构建 Android APK 与 Windows 单文件 `.exe`。
+- **自动发布（`.github/workflows/release.yml`）**：推送 `v*` 标签（例如 `git tag v2.0.1 && git push origin v2.0.1`）或在 Actions 页面手动触发 `workflow_dispatch`，自动完成测试、双端构建、生成 `SHA256SUMS.txt` 并发布到 GitHub Releases。
 
 ---
 
