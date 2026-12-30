@@ -1,4 +1,4 @@
-# AndroidOSCText v2.0
+# AndroidOSCText v2.1
 
 **用手机键盘打字，实时把文字发送到 VRChat 的 Chatbox 上。**
 
