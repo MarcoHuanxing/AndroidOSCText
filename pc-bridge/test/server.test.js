@@ -28,6 +28,8 @@ async function startStack() {
     token: 'secret-token-123',
     requireToken: true,
     minIntervalMs: 10,
+    streamIntervalMs: 20,
+    streamIdleMs: 0,
   }, tmpCfgPath);
 
   const chatbox = new Chatbox(cfg);
@@ -164,6 +166,114 @@ describe('HTTP + WebSocket server integration', () => {
       });
       assert.equal(initMsg.type, 'init');
       assert.ok(initMsg.data.state);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('supports HTTP and WebSocket live streaming endpoints without polluting history until commit', async () => {
+    const s = await startStack();
+    const auth = { Authorization: 'Bearer ' + s.token, 'Content-Type': 'application/json' };
+    try {
+      // Unauthenticated request rejected
+      const unauth = await fetch(`http://127.0.0.1:${s.port}/api/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'nope' }),
+      });
+      assert.equal(unauth.status, 401);
+
+      // Live stream update via HTTP
+      const rUp = await fetch(`http://127.0.0.1:${s.port}/api/stream`, {
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify({ text: '正在打字', streamId: 'http-1' }),
+      }).then((r) => r.json());
+      assert.equal(rUp.ok, true);
+      assert.equal(rUp.active, true);
+      assert.equal(rUp.text, '正在打字...');
+
+      // History stays empty while streaming
+      const hMid = await fetch(`http://127.0.0.1:${s.port}/api/history`, { headers: auth }).then((r) => r.json());
+      assert.equal(hMid.items.length, 0);
+
+      // Finalize via /api/stream/end -> commits clean text + 1 history entry
+      const rEnd = await fetch(`http://127.0.0.1:${s.port}/api/stream/end`, {
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify({ text: '正在打字完毕', streamId: 'http-1', sfx: true }),
+      }).then((r) => r.json());
+      assert.equal(rEnd.ok, true);
+      assert.equal(rEnd.committed, true);
+      assert.equal(rEnd.text, '正在打字完毕');
+
+      const hAfter = await fetch(`http://127.0.0.1:${s.port}/api/history`, { headers: auth }).then((r) => r.json());
+      assert.equal(hAfter.items.length, 1);
+      assert.equal(hAfter.items[0].fullText, '正在打字完毕');
+      assert.equal(hAfter.items[0].streamed, true);
+
+      // Wait past streamIntervalMs so the next WS stream_update flushes immediately
+      await new Promise((r) => setTimeout(r, 30));
+
+      // Verify WebSocket masked client frame for stream_update & stream_cancel
+      const maskClientFrame = (obj) => {
+        const payload = Buffer.from(JSON.stringify(obj), 'utf8');
+        const mask = crypto.randomBytes(4);
+        const hdr = Buffer.alloc(2);
+        hdr[0] = 0x81;
+        hdr[1] = 0x80 | payload.length;
+        const masked = Buffer.alloc(payload.length);
+        for (let i = 0; i < payload.length; i++) masked[i] = payload[i] ^ mask[i & 3];
+        return Buffer.concat([hdr, mask, masked]);
+      };
+
+      await new Promise((resolve, reject) => {
+        const sock = net.connect(s.port, '127.0.0.1', () => {
+          sock.write(
+            `GET /ws?token=${s.token} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`
+          );
+        });
+        let upgraded = false;
+        let buf = Buffer.alloc(0);
+        sock.on('data', (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          if (!upgraded) {
+            const sep = buf.indexOf('\r\n\r\n');
+            if (sep === -1) return;
+            upgraded = true;
+            buf = buf.subarray(sep + 4);
+            sock.write(maskClientFrame({ id: 1, type: 'stream_update', text: 'WS实时', streamId: 'ws-1' }));
+          }
+          while (buf.length >= 2) {
+            let len = buf[1] & 0x7f;
+            let off = 2;
+            if (len === 126) { if (buf.length < 4) break; len = buf.readUInt16BE(2); off = 4; }
+            if (buf.length < off + len) break;
+            const msg = JSON.parse(buf.subarray(off, off + len).toString('utf8'));
+            buf = buf.subarray(off + len);
+            if (msg.type === 'ack' && msg.id === 1) {
+              sock.write(maskClientFrame({ id: 2, type: 'stream_cancel', streamId: 'ws-1', finalizeSilent: true }));
+            } else if (msg.type === 'ack' && msg.id === 2) {
+              sock.destroy();
+              resolve();
+            }
+          }
+        });
+        sock.on('error', reject);
+      });
+
+      await new Promise((r) => setTimeout(r, 25));
+      assert.equal(s.oscPackets.length, 4);
+      assert.deepEqual(s.oscPackets[0], { address: '/chatbox/input', typeTags: 'sTF', args: ['正在打字...', true, false] });
+      assert.deepEqual(s.oscPackets[1], { address: '/chatbox/input', typeTags: 'sTT', args: ['正在打字完毕', true, true] });
+      assert.deepEqual(s.oscPackets[2], { address: '/chatbox/input', typeTags: 'sTF', args: ['WS实时...', true, false] });
+      assert.deepEqual(s.oscPackets[3], { address: '/chatbox/input', typeTags: 'sTF', args: ['WS实时', true, false] });
+
+      // Web UI contains live stream controls
+      const html = await fetch(`http://127.0.0.1:${s.port}/`).then((r) => r.text());
+      assert.ok(html.includes('id="optStream"'));
+      assert.ok(html.includes('id="streamBar"'));
+      assert.ok(html.includes('/api/stream/end'));
     } finally {
       await s.close();
     }

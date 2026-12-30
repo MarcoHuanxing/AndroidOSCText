@@ -9,12 +9,21 @@
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
-| GET | `/api/health` | 否 | 健康检查：运行时长、OSC 目标、发送统计 |
+| GET | `/api/health` | 否 | 健康检查：运行时长、OSC 目标、令牌校验状态与当前状态 |
+| GET | `/api/auth/verify` | 是 | 鉴权并拉取完整快照（限制参数、状态、快捷语、历史） |
 | GET | `/api/info` | 否 | 版本、局域网地址、限制参数 |
-| POST | `/api/say` | 是 | `{"text": "...", "sfx": true}` 发到 chatbox |
+| POST | `/api/say` | 是 | `{"text": "...", "sfx": true, "split": true, "sticky": false}` 发到 chatbox |
+| POST | `/api/stream` | 是 | `{"text": "...", "streamId": "..."}` 实时流式推送草稿（最新帧合批、静音、超长滚动末尾，空文本自动静默清空） |
+| POST | `/api/stream/end` | 是 | `{"text": "...", "streamId": "...", "sfx": true, "split": true, "sticky": false}` 定稿提交流式内容并写入 1 条历史 |
+| POST | `/api/stream/cancel` | 是 | `{"streamId": "...", "clear": false, "finalizeSilent": true}` 结束/取消流式会话 |
+| POST | `/api/clear` | 是 | 静默清空 Chatbox，并取消常驻/分段/流式会话 |
 | POST | `/api/typing` | 是 | `{"on": true}` 切换输入指示器 |
+| POST | `/api/sticky/stop` | 是 | 停止常驻挂牌刷新 |
 | GET | `/api/history` | 是 | 最近 50 条发送记录 |
-| GET | `/` | 否 | 内置网页版界面 |
+| DELETE | `/api/history` | 是 | 清空发送历史 |
+| GET / PUT | `/api/presets` | 是 | 读取或保存快捷短语 |
+| WS | `/ws?token=...` | 是 | 实时状态广播与低延迟指令（含 `stream_update` / `stream_end` / `stream_cancel` / `typing` / `say` / `clear`） |
+| GET | `/` | 否 | 内置 PWA 网页版界面 |
 
 ## 示例
 
@@ -43,7 +52,7 @@ curl -X POST http://192.168.1.57:7712/api/say \
 |---|---|
 | 鉴权失败 | 401 `{"ok":false,"error":"unauthorized"}`，令牌比较用 `crypto.timingSafeEqual` |
 | 归一化 | CRLF→LF、剔除控制字符、TAB→4 空格、9 行截断、144 码点截断 |
-| 限流 | 串行队列 + 最小间隔（默认 900ms），并发请求按到达顺序排队 |
+| 限流 | 串行队列 + 最小间隔（默认 1100ms），普通发送按序排队；流式输出（默认 1200ms 间隔）采用最新帧合批（丢旧保新），避免积压旧草稿 |
 | 请求体上限 | 64KB |
 | CORS | 放开 `*`，因为内置网页由本服务提供，局域网工具无需收紧 |
 

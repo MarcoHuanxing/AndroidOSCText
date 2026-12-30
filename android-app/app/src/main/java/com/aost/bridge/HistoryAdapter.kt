@@ -33,6 +33,7 @@ class HistoryAdapter(
             append(if (item.at > 0) timeFmt.format(Date(item.at)) else "--:--:--")
             if (item.chunks > 1) append(" · ${item.chunks}段")
             if (item.sticky) append(" · 常驻")
+            if (item.streamed) append(" · 流式")
         }
         holder.binding.histMeta.text = meta
         holder.binding.histBody.setOnClickListener { onFill(item) }

@@ -39,6 +39,12 @@ const DEFAULTS = {
   typingHoldMs: 4000,
   // Silent keep-alive refresh interval for Sticky / AFK mode.
   stickyIntervalMs: 12000,
+  // Minimum interval between live-stream OSC refreshes (clamped >= minIntervalMs).
+  streamIntervalMs: 1200,
+  // Suffix appended while live streaming is active (removed on commit; "" to disable).
+  streamSuffix: '...',
+  // Auto-finalize silently after idle ms (0 to disable).
+  streamIdleMs: 8000,
 
   // --- History & Presets ---
   historySize: 200,

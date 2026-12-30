@@ -19,6 +19,7 @@ const { buildMessage } = require('./osc');
  *     and auto-resets on send() / clear()
  *   - Smart pagination for long texts (>144 code points or >9 lines)
  *   - Sticky / AFK silent keep-alive refresh loop
+ *   - Real-time live streaming with latest-wins coalescing & rolling tail window
  *   - Serialised rate-limited queue with generation cancellation
  */
 class Chatbox extends EventEmitter {
@@ -32,6 +33,9 @@ class Chatbox extends EventEmitter {
     this.chunkIntervalMs = options.chunkIntervalMs ?? 3200;
     this.typingHoldMs = options.typingHoldMs ?? 4000;
     this.stickyIntervalMs = options.stickyIntervalMs ?? 12000;
+    this.streamIntervalMs = options.streamIntervalMs ?? 1200;
+    this.streamSuffix = options.streamSuffix ?? '...';
+    this.streamIdleMs = options.streamIdleMs ?? 8000;
 
     this.socket = null;
     this.lastSentAt = 0;
@@ -39,6 +43,7 @@ class Chatbox extends EventEmitter {
     this.typingTimer = null;
 
     this.sticky = null; // { text, intervalMs, timer }
+    this.stream = null; // live streaming session state
     this.lastText = '';
     this.lastSentTimestamp = 0;
     this.chunkProgress = null; // { current, total }
@@ -46,6 +51,8 @@ class Chatbox extends EventEmitter {
     this.stats = { sent: 0, cleared: 0, errors: 0 };
     this._queue = Promise.resolve();
     this._chunkGen = 0;
+    this._streamGen = 0;
+    this._closedStreamIds = [];
   }
 
   async open() {
@@ -67,6 +74,7 @@ class Chatbox extends EventEmitter {
 
   close() {
     this._chunkGen++;
+    this._cancelActiveStream({ emit: false });
     this._clearTypingTimer();
     this._clearStickyTimer();
     this.typingOn = false;
@@ -83,6 +91,15 @@ class Chatbox extends EventEmitter {
     return {
       typing: this.typingOn,
       sticky: this.sticky ? { active: true, text: this.sticky.text, intervalMs: this.sticky.intervalMs } : { active: false, text: '', intervalMs: this.stickyIntervalMs },
+      stream: this.stream
+        ? {
+            active: true,
+            text: this.stream.rawText,
+            displayText: this.stream.displayText,
+            updates: this.stream.updates,
+            startedAt: this.stream.startedAt,
+          }
+        : { active: false, text: '', displayText: '', updates: 0, startedAt: 0 },
       lastText: this.lastText,
       lastSentAt: this.lastSentTimestamp,
       chunkProgress: this.chunkProgress,
@@ -108,6 +125,40 @@ class Chatbox extends EventEmitter {
     }
   }
 
+  _clearStreamTimers(s = this.stream) {
+    if (!s) return;
+    if (s.timer) {
+      clearTimeout(s.timer);
+      s.timer = null;
+    }
+    if (s.idleTimer) {
+      clearTimeout(s.idleTimer);
+      s.idleTimer = null;
+    }
+  }
+
+  _cancelActiveStream({ emit = false } = {}) {
+    this._streamGen++;
+    const had = !!this.stream;
+    this._clearStreamTimers(this.stream);
+    this.stream = null;
+    if (emit && had) this._emitState();
+    return had;
+  }
+
+  _markStreamClosed(streamId) {
+    if (!streamId) return;
+    const id = String(streamId);
+    if (!this._closedStreamIds.includes(id)) {
+      this._closedStreamIds.push(id);
+      if (this._closedStreamIds.length > 32) this._closedStreamIds.shift();
+    }
+  }
+
+  _isStreamClosed(streamId) {
+    return !!streamId && this._closedStreamIds.includes(String(streamId));
+  }
+
   /** Clean control chars and normalise newlines/tabs without truncating. */
   clean(text) {
     let s = String(text ?? '');
@@ -129,6 +180,42 @@ class Chatbox extends EventEmitter {
       s = chars.slice(0, this.maxChars).join('');
     }
     return s;
+  }
+
+  /**
+   * Format text for live streaming output using a rolling tail window:
+   * keeps the latest maxLines lines & maxChars code points (emoji-safe),
+   * prepending "..." when head content is trimmed and appending `suffix` while active.
+   */
+  formatStreamFrame(text, opts = {}) {
+    const suffix = typeof opts.suffix === 'string' ? opts.suffix : this.streamSuffix;
+    const lead = typeof opts.lead === 'string' ? opts.lead : '...';
+    let s = this.clean(text).trimEnd();
+    if (!s.trim()) return '';
+
+    let truncated = false;
+    const lines = s.split('\n');
+    if (lines.length > this.maxLines) {
+      s = lines.slice(-this.maxLines).join('\n');
+      truncated = true;
+    }
+
+    const effectiveSuffix = Array.from(suffix).length < this.maxChars ? suffix : '';
+    const effectiveSufLen = Array.from(effectiveSuffix).length;
+    const budget = Math.max(1, this.maxChars - effectiveSufLen);
+
+    const chars = Array.from(s);
+    if (!truncated && chars.length <= budget) {
+      return s + effectiveSuffix;
+    }
+
+    const effectiveLead = Array.from(lead).length < budget ? lead : '';
+    const effectiveLeadLen = Array.from(effectiveLead).length;
+    const innerBudget = Math.max(1, budget - effectiveLeadLen);
+
+    let tail = chars.length > innerBudget ? chars.slice(-innerBudget).join('') : s;
+    tail = tail.replace(/^\n+/, '');
+    return this.normalise(effectiveLead + tail + effectiveSuffix);
   }
 
   /**
@@ -264,9 +351,10 @@ class Chatbox extends EventEmitter {
     const split = !!opts.split;
     const sticky = !!opts.sticky;
 
-    // Cancel any running multi-chunk sequence or previous sticky loop
+    // Cancel any running multi-chunk sequence, live stream, or previous sticky loop
     this._chunkGen++;
     const gen = this._chunkGen;
+    this._cancelActiveStream({ emit: false });
     this.stopSticky({ emit: false });
     this.chunkProgress = null;
 
@@ -323,15 +411,296 @@ class Chatbox extends EventEmitter {
     return { ...first, chunks: chunks.length, allChunks: chunks, sticky: false };
   }
 
-  /** Immediately clear the VRChat Chatbox bubble (silent, cancels sticky & pending chunks). */
+  /** Immediately clear the VRChat Chatbox bubble (silent, cancels sticky, stream & pending chunks). */
   async clear() {
     this._chunkGen++;
     this.chunkProgress = null;
+    this._cancelActiveStream({ emit: false });
     this.stopSticky({ emit: false });
     if (this.typingOn) {
       await this.setTyping(false).catch(() => {});
     }
     return this._sendSingle('', { sendNow: true, sfx: false, allowEmpty: true });
+  }
+
+  _armStreamIdleTimer(st) {
+    if (st.idleTimer) {
+      clearTimeout(st.idleTimer);
+      st.idleTimer = null;
+    }
+    if (!st.idleMs || st.idleMs <= 0) return;
+    const gen = st.gen;
+    st.idleTimer = setTimeout(() => {
+      st.idleTimer = null;
+      if (this.stream !== st || st.gen !== gen) return;
+      const raw = st.rawText;
+      this._cancelActiveStream({ emit: true });
+      const finalizeGen = this._streamGen;
+      if (raw && raw.trim()) {
+        const cleanFrame = this.formatStreamFrame(raw, { suffix: '' });
+        if (cleanFrame && cleanFrame !== this.lastText) {
+          this._enqueue(async () => {
+            if (this._streamGen !== finalizeGen) return null;
+            const wait = this.lastSentAt + this.minIntervalMs - Date.now();
+            if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+            if (this._streamGen !== finalizeGen) return null;
+            const packet = buildMessage('/chatbox/input', [cleanFrame, true, false]);
+            await this._sendPacket(packet);
+            this.lastSentAt = Date.now();
+            this.lastText = cleanFrame;
+            this.lastSentTimestamp = this.lastSentAt;
+            this.stats.sent++;
+            this._emitState();
+            return null;
+          }).catch(() => {});
+        }
+      }
+    }, st.idleMs);
+    if (st.idleTimer.unref) st.idleTimer.unref();
+  }
+
+  _scheduleStreamFlush(st) {
+    if (!st || this.stream !== st || st.gen !== this._streamGen) return;
+    if (st.timer || st.inFlight || !st.dirty) return;
+    const wait = Math.max(0, this.lastSentAt + st.intervalMs - Date.now());
+    st.timer = setTimeout(() => {
+      st.timer = null;
+      if (this.stream !== st || st.gen !== this._streamGen) return;
+      this._flushStream(st).catch(() => {});
+    }, wait);
+    if (st.timer.unref) st.timer.unref();
+  }
+
+  async _flushStream(st) {
+    if (!st || this.stream !== st || st.gen !== this._streamGen) return null;
+    if (st.inFlight || !st.dirty) return null;
+
+    const payload = st.pendingDisplay;
+    st.dirty = false;
+    if (!payload || payload === st.lastSentDisplay) return null;
+
+    st.inFlight = true;
+    try {
+      return await this._enqueue(async () => {
+        if (this.stream !== st || st.gen !== this._streamGen) return null;
+        const wait = this.lastSentAt + this.minIntervalMs - Date.now();
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+        if (this.stream !== st || st.gen !== this._streamGen) return null;
+
+        const packet = buildMessage('/chatbox/input', [payload, true, false]);
+        await this._sendPacket(packet);
+
+        this.lastSentAt = Date.now();
+        this.lastText = payload;
+        this.lastSentTimestamp = this.lastSentAt;
+        this.stats.sent++;
+
+        if (this.typingOn) {
+          this._clearTypingTimer();
+          this.typingOn = false;
+        }
+
+        st.lastSentDisplay = payload;
+        st.updates++;
+        const out = {
+          text: payload,
+          bytes: packet.length,
+          sendNow: true,
+          sfx: false,
+          silent: true,
+          streaming: true,
+        };
+        this.emit('stream', out);
+        this._emitState();
+        return out;
+      });
+    } finally {
+      st.inFlight = false;
+      if (this.stream === st && st.gen === this._streamGen && st.dirty) {
+        this._scheduleStreamFlush(st);
+      }
+    }
+  }
+
+  /**
+   * Push a live streaming snapshot.
+   * Uses latest-wins coalescing under VRChat's rate limit, always sends silently (sfx=false),
+   * and displays a rolling tail window with optional streaming suffix.
+   * Empty text cancels the active stream and silently clears Chatbox if any live frame was sent.
+   */
+  async streamUpdate(text, opts = {}) {
+    const streamId = opts.streamId ? String(opts.streamId) : null;
+    if (this._isStreamClosed(streamId)) {
+      return { skipped: true, reason: 'stream_closed', active: !!this.stream, text: '' };
+    }
+
+    const cleaned = this.clean(text);
+    if (!cleaned.trim()) {
+      const hadSent = !!(this.stream && this.stream.updates > 0);
+      this._cancelActiveStream({ emit: !hadSent });
+      if (hadSent) {
+        const clearGen = this._streamGen;
+        await this._enqueue(async () => {
+          if (this._streamGen !== clearGen) return null;
+          const wait = this.lastSentAt + this.minIntervalMs - Date.now();
+          if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+          if (this._streamGen !== clearGen) return null;
+          const packet = buildMessage('/chatbox/input', ['', true, false]);
+          await this._sendPacket(packet);
+          this.lastSentAt = Date.now();
+          this.lastText = '';
+          this.lastSentTimestamp = this.lastSentAt;
+          this.stats.cleared++;
+          if (this.typingOn) {
+            this._clearTypingTimer();
+            this.typingOn = false;
+          }
+          this._emitState();
+          return null;
+        });
+      }
+      return { active: false, cleared: hadSent, text: '' };
+    }
+
+    this._chunkGen++;
+    this.chunkProgress = null;
+    this.stopSticky({ emit: false });
+
+    const suffix = typeof opts.suffix === 'string' ? opts.suffix : this.streamSuffix;
+    const intervalMs = Math.max(this.minIntervalMs, Number(opts.intervalMs) || this.streamIntervalMs);
+    const idleMs = opts.idleMs !== undefined ? Math.max(0, Number(opts.idleMs) || 0) : this.streamIdleMs;
+    const displayText = this.formatStreamFrame(cleaned, { suffix });
+
+    let st = this.stream;
+    if (!st || (streamId && st.id && st.id !== streamId)) {
+      this._streamGen++;
+      this._clearStreamTimers(st);
+      st = {
+        gen: this._streamGen,
+        id: streamId,
+        rawText: cleaned,
+        displayText,
+        pendingDisplay: displayText,
+        lastSentDisplay: null,
+        dirty: true,
+        inFlight: false,
+        suffix,
+        intervalMs,
+        idleMs,
+        updates: 0,
+        startedAt: Date.now(),
+        timer: null,
+        idleTimer: null,
+      };
+      this.stream = st;
+    } else {
+      st.id = streamId || st.id;
+      st.rawText = cleaned;
+      st.displayText = displayText;
+      st.pendingDisplay = displayText;
+      st.suffix = suffix;
+      st.intervalMs = intervalMs;
+      st.idleMs = idleMs;
+      if (displayText !== st.lastSentDisplay) {
+        st.dirty = true;
+      }
+    }
+
+    this._armStreamIdleTimer(st);
+    this._emitState();
+
+    if (!st.dirty) {
+      return { active: true, flushed: false, queued: false, text: displayText, updates: st.updates };
+    }
+
+    const elapsed = Date.now() - this.lastSentAt;
+    if (!st.inFlight && !st.timer && elapsed >= st.intervalMs) {
+      const info = await this._flushStream(st);
+      return { active: !!this.stream, flushed: !!info, queued: false, text: displayText, updates: st.updates, info };
+    }
+
+    this._scheduleStreamFlush(st);
+    return { active: true, flushed: false, queued: true, text: displayText, updates: st.updates };
+  }
+
+  /**
+   * Commit / finalize a live stream: removes the streaming suffix, respects sfx / split / sticky,
+   * and returns the final sent result.
+   */
+  async streamEnd(text, opts = {}) {
+    const streamId = opts.streamId ? String(opts.streamId) : null;
+    this._markStreamClosed(streamId);
+
+    const prevRaw = this.stream ? this.stream.rawText : '';
+    this._cancelActiveStream({ emit: false });
+
+    const finalRaw = typeof text === 'string' && text.trim() ? text : prevRaw;
+    if (!finalRaw || !finalRaw.trim()) {
+      this._emitState();
+      return { committed: false, text: '', chunks: 0, sticky: false };
+    }
+
+    const sendNow = opts.sendNow ?? true;
+    const sfx = opts.sfx ?? true;
+    const split = !!opts.split;
+    const sticky = !!opts.sticky;
+
+    const cleanFinalRaw = this.clean(finalRaw).trim();
+    if (sticky || split) {
+      const res = await this.send(finalRaw, {
+        sendNow,
+        sfx,
+        split,
+        sticky,
+        chunkIntervalMs: opts.chunkIntervalMs,
+        stickyIntervalMs: opts.stickyIntervalMs,
+      });
+      return { ...res, rawText: cleanFinalRaw, committed: true };
+    }
+
+    const finalFrame = this.formatStreamFrame(finalRaw, { suffix: '' });
+    this._chunkGen++;
+    this.chunkProgress = null;
+    this.stopSticky({ emit: false });
+    const res = await this._sendSingle(finalFrame, { sendNow, sfx });
+    return { ...res, rawText: cleanFinalRaw, chunks: 1, sticky: false, committed: true };
+  }
+
+  /**
+   * Cancel an active live stream without recording a committed message.
+   * Optionally clears the Chatbox (`clear: true`) or strips the suffix silently (`finalizeSilent: true`).
+   */
+  async streamCancel(opts = {}) {
+    const streamId = opts.streamId ? String(opts.streamId) : null;
+    this._markStreamClosed(streamId);
+
+    const st = this.stream;
+    const hadActive = !!st;
+    const prevRaw = st ? st.rawText : '';
+    const hadSent = !!(st && st.updates > 0);
+    this._cancelActiveStream({ emit: false });
+
+    if (opts.clear) {
+      if (hadSent || opts.forceClear) {
+        await this.clear();
+        return { cancelled: hadActive, cleared: true };
+      }
+      if (hadActive) this._emitState();
+      return { cancelled: hadActive, cleared: false };
+    }
+
+    if (opts.finalizeSilent && prevRaw && prevRaw.trim()) {
+      const cleanFrame = this.formatStreamFrame(prevRaw, { suffix: '' });
+      if (cleanFrame && cleanFrame !== this.lastText) {
+        await this._sendSingle(cleanFrame, { sendNow: true, sfx: false, silent: true });
+      } else if (hadActive) {
+        this._emitState();
+      }
+      return { cancelled: hadActive, finalized: true, text: cleanFrame };
+    }
+
+    if (hadActive) this._emitState();
+    return { cancelled: hadActive };
   }
 
   /** Stop sticky keep-alive loop without forcing an immediate clear. */

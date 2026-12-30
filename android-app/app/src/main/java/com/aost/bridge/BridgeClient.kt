@@ -38,6 +38,7 @@ class BridgeClient(val host: String, val port: Int, val token: String) {
         val fullText: String,
         val chunks: Int,
         val sticky: Boolean,
+        val streamed: Boolean = false,
     )
 
     data class ChatboxState(
@@ -46,6 +47,9 @@ class BridgeClient(val host: String, val port: Int, val token: String) {
         val stickyText: String = "",
         val chunkCurrent: Int = 0,
         val chunkTotal: Int = 0,
+        val streamActive: Boolean = false,
+        val streamText: String = "",
+        val streamUpdates: Int = 0,
     )
 
     data class Snapshot(
@@ -68,6 +72,9 @@ class BridgeClient(val host: String, val port: Int, val token: String) {
         fun onPresets(presets: List<String>)
         fun onDisconnected(reason: String)
     }
+
+    @Volatile
+    private var activeWsOut: OutputStream? = null
 
     private fun baseUrl() = "http://$host:$port"
 
@@ -158,6 +165,76 @@ class BridgeClient(val host: String, val port: Int, val token: String) {
 
     suspend fun stopSticky(): ApiResult = request("POST", "/api/sticky/stop")
 
+    suspend fun sendWsJson(payload: JSONObject): Boolean = withContext(Dispatchers.IO) {
+        val out = activeWsOut ?: return@withContext false
+        try {
+            val bytes = payload.toString().toByteArray(Charsets.UTF_8)
+            if (bytes.size >= 65536) return@withContext false
+            writeMaskedFrame(out, 0x1, bytes)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun streamUpdate(text: String, streamId: String? = null): ApiResult {
+        val wsPayload = JSONObject().apply {
+            put("type", "stream_update")
+            put("text", text)
+            if (!streamId.isNullOrBlank()) put("streamId", streamId)
+        }
+        if (sendWsJson(wsPayload)) {
+            return ApiResult(true, 200)
+        }
+        val httpPayload = JSONObject().apply {
+            put("text", text)
+            if (!streamId.isNullOrBlank()) put("streamId", streamId)
+        }
+        return request("POST", "/api/stream", httpPayload.toString(), timeoutMs = 4000)
+    }
+
+    suspend fun streamEnd(
+        text: String,
+        streamId: String? = null,
+        sfx: Boolean = true,
+        split: Boolean = true,
+        sticky: Boolean = false,
+    ): SayResult {
+        val payload = JSONObject().apply {
+            put("text", text)
+            if (!streamId.isNullOrBlank()) put("streamId", streamId)
+            put("sfx", sfx)
+            put("split", split)
+            put("sticky", sticky)
+        }
+        val r = request("POST", "/api/stream/end", payload.toString(), timeoutMs = 10000)
+        if (!r.ok) return SayResult(false, error = r.error)
+        return try {
+            val j = JSONObject(r.body)
+            SayResult(
+                ok = true,
+                text = j.optString("text", text),
+                chunks = j.optInt("chunks", 1),
+                sticky = j.optBoolean("sticky", false),
+            )
+        } catch (_: Exception) {
+            SayResult(true, text = text)
+        }
+    }
+
+    suspend fun streamCancel(
+        streamId: String? = null,
+        clear: Boolean = false,
+        finalizeSilent: Boolean = false,
+    ): ApiResult {
+        val payload = JSONObject().apply {
+            if (!streamId.isNullOrBlank()) put("streamId", streamId)
+            put("clear", clear)
+            put("finalizeSilent", finalizeSilent)
+        }
+        return request("POST", "/api/stream/cancel", payload.toString(), timeoutMs = 4000)
+    }
+
     suspend fun setTyping(on: Boolean): ApiResult {
         val payload = JSONObject().apply { put("on", on) }
         return request("POST", "/api/typing", payload.toString(), timeoutMs = 3000)
@@ -180,6 +257,7 @@ class BridgeClient(val host: String, val port: Int, val token: String) {
         var backoffMs = 1500L
         while (currentCoroutineContext().isActive) {
             var socket: Socket? = null
+            var wsOutRef: OutputStream? = null
             try {
                 socket = Socket()
                 socket.connect(InetSocketAddress(host, port), 4000)
@@ -212,6 +290,8 @@ class BridgeClient(val host: String, val port: Int, val token: String) {
                 }
 
                 backoffMs = 1500L
+                wsOutRef = out
+                activeWsOut = out
                 listener.onConnected()
 
                 // Frame reading loop
@@ -229,6 +309,7 @@ class BridgeClient(val host: String, val port: Int, val token: String) {
             } catch (e: Exception) {
                 listener.onDisconnected(e.message ?: "disconnected")
             } finally {
+                if (activeWsOut === wsOutRef) activeWsOut = null
                 try { socket?.close() } catch (_: Exception) {}
             }
             delay(backoffMs)
@@ -378,12 +459,19 @@ class BridgeClient(val host: String, val port: Int, val token: String) {
         fun parseState(s: JSONObject): ChatboxState {
             val sticky = s.optJSONObject("sticky")
             val chunk = s.optJSONObject("chunkProgress")
+            val stream = s.optJSONObject("stream")
+            val streamDisplay = stream?.optString("displayText", "")
+                ?.ifBlank { stream.optString("text", "") }
+                ?: ""
             return ChatboxState(
                 typing = s.optBoolean("typing", false),
                 stickyActive = sticky?.optBoolean("active", false) ?: false,
                 stickyText = sticky?.optString("text", "") ?: "",
                 chunkCurrent = chunk?.optInt("current", 0) ?: 0,
                 chunkTotal = chunk?.optInt("total", 0) ?: 0,
+                streamActive = stream?.optBoolean("active", false) ?: false,
+                streamText = streamDisplay,
+                streamUpdates = stream?.optInt("updates", 0) ?: 0,
             )
         }
 
@@ -405,6 +493,7 @@ class BridgeClient(val host: String, val port: Int, val token: String) {
                         fullText = o.optString("fullText", o.optString("text", "")),
                         chunks = o.optInt("chunks", 1),
                         sticky = o.optBoolean("sticky", false),
+                        streamed = o.optBoolean("streamed", false),
                     )
                 )
             }

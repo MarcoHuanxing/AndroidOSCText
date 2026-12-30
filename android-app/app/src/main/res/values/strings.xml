@@ -5,9 +5,11 @@
     <string name="settings">连接设置</string>
     <string name="connect">验证并连接</string>
     <string name="send">发送</string>
+    <string name="send_commit">定稿发送</string>
     <string name="clear_chatbox">清空</string>
     <string name="resend">重发</string>
     <string name="sfx_label">提示音</string>
+    <string name="stream_label">流式</string>
     <string name="auto_typing_label">打字中</string>
     <string name="auto_split_label">分段</string>
     <string name="sticky_label">常驻</string>
@@ -22,6 +24,7 @@
     <string name="hint_port">端口 7712</string>
     <string name="hint_token">访问令牌（或直接粘贴 PC 配对链接）</string>
     <string name="hint_compose">输入要显示在 VRChat Chatbox 的文字…</string>
+    <string name="hint_compose_stream">流式输出已开启：边打字或语音输入边同步到头顶，点定稿发送完成…</string>
 
     <string name="status_checking">正在验证连接与令牌…</string>
     <string name="status_connected_config">已验证 %1$s:%2$d</string>
@@ -35,10 +38,14 @@
     <string name="counter_format">%1$d / %2$d</string>
     <string name="counter_lines_format">%1$d / %2$d · %3$d/%4$d 行</string>
     <string name="counter_will_split">（将自动分段）</string>
+    <string name="counter_stream_rolling">（流式滚动末尾）</string>
+    <string name="counter_stream_split">（流式滚动 · 发送分段）</string>
 
     <string name="sticky_active_prefix">常驻中：%1$s</string>
     <string name="stop_sticky">停止</string>
     <string name="chunk_progress">正在分段发送：第 %1$d / %2$d 段…</string>
+    <string name="stream_active_prefix">⚡ 流式输出中：%1$s</string>
+    <string name="stop_stream">结束</string>
 
     <string name="preset_add_chip">+ 快捷语</string>
     <string name="preset_add_title">新增快捷短语</string>
@@ -59,5 +66,9 @@
     <string name="toast_sticky_started">已开启常驻挂牌</string>
     <string name="toast_sticky_stopped">已停止常驻</string>
     <string name="toast_split_started">开始分段发送（共 %1$d 段）</string>
+    <string name="toast_stream_committed">已定稿发送</string>
+    <string name="toast_stream_sticky_started">已定稿并开启常驻</string>
+    <string name="toast_stream_split_started">已定稿分段发送（共 %1$d 段）</string>
+    <string name="toast_stream_stopped">已结束流式输出</string>
     <string name="toast_failed">失败：%1$s</string>
 </resources>

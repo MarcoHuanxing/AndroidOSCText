@@ -189,6 +189,44 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
+    <!-- Active Live Streaming Banner -->
+    <LinearLayout
+        android:id="@+id/streamBanner"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:background="#12292D"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp"
+        android:visibility="gone"
+        app:layout_constraintTop_toBottomOf="@id/chunkBanner"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <TextView
+            android:id="@+id/streamText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#CCFBF1"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/stopStreamButton"
+            style="?android:attr/buttonBarButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="10dp"
+            android:text="@string/stop_stream"
+            android:textColor="#5EEAD4"
+            android:textSize="12sp" />
+    </LinearLayout>
+
     <!-- Horizontal Quick Phrase Chips -->
     <HorizontalScrollView
         android:id="@+id/presetScroll"
@@ -196,7 +234,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:scrollbars="none"
-        app:layout_constraintTop_toBottomOf="@id/chunkBanner"
+        app:layout_constraintTop_toBottomOf="@id/streamBanner"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
@@ -240,51 +278,68 @@
         app:layout_constraintEnd_toEndOf="parent" />
 
     <!-- Feature toggles -->
-    <LinearLayout
-        android:id="@+id/toggleRow"
+    <HorizontalScrollView
+        android:id="@+id/toggleScroll"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:orientation="horizontal"
+        android:fillViewport="true"
+        android:scrollbars="none"
         app:layout_constraintTop_toBottomOf="@id/countLabel"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
-        <CheckBox
-            android:id="@+id/sfxSwitch"
+        <LinearLayout
+            android:id="@+id/toggleRow"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/sfx_label"
-            android:textColor="#B4BDCE"
-            android:textSize="12sp" />
+            android:orientation="horizontal">
 
-        <CheckBox
-            android:id="@+id/autoTypingSwitch"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:text="@string/auto_typing_label"
-            android:textColor="#B4BDCE"
-            android:textSize="12sp" />
+            <CheckBox
+                android:id="@+id/sfxSwitch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/sfx_label"
+                android:textColor="#B4BDCE"
+                android:textSize="12sp" />
 
-        <CheckBox
-            android:id="@+id/autoSplitSwitch"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:text="@string/auto_split_label"
-            android:textColor="#B4BDCE"
-            android:textSize="12sp" />
+            <CheckBox
+                android:id="@+id/streamSwitch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:text="@string/stream_label"
+                android:textColor="#99F6E4"
+                android:textSize="12sp" />
 
-        <CheckBox
-            android:id="@+id/stickySwitch"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:text="@string/sticky_label"
-            android:textColor="#B4BDCE"
-            android:textSize="12sp" />
-    </LinearLayout>
+            <CheckBox
+                android:id="@+id/autoTypingSwitch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:text="@string/auto_typing_label"
+                android:textColor="#B4BDCE"
+                android:textSize="12sp" />
+
+            <CheckBox
+                android:id="@+id/autoSplitSwitch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:text="@string/auto_split_label"
+                android:textColor="#B4BDCE"
+                android:textSize="12sp" />
+
+            <CheckBox
+                android:id="@+id/stickySwitch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:text="@string/sticky_label"
+                android:textColor="#B4BDCE"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
 
     <!-- Action Buttons -->
     <LinearLayout
@@ -293,7 +348,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:orientation="horizontal"
-        app:layout_constraintTop_toBottomOf="@id/toggleRow"
+        app:layout_constraintTop_toBottomOf="@id/toggleScroll"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 

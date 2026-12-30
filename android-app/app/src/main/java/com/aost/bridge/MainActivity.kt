@@ -46,7 +46,15 @@ class MainActivity : AppCompatActivity() {
     private var wsJob: Job? = null
     private var discoverJob: Job? = null
     private var typingOffJob: Job? = null
+    private var streamDebounceJob: Job? = null
     private var lastTypingPulseMs = 0L
+
+    private var streamSeq = 0
+    private var currentStreamId = ""
+    private var hasLocalStream = false
+    private var suppressComposeWatcher = false
+
+    private fun nextStreamId(): String = "a_${System.currentTimeMillis().toString(36)}_${++streamSeq}"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,11 +62,20 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         prefs = Prefs(this)
+        currentStreamId = nextStreamId()
 
         historyAdapter = HistoryAdapter(
             onFill = { item ->
-                binding.composeBox.setText(item.fullText.ifBlank { item.text })
-                binding.composeBox.setSelection(binding.composeBox.text?.length ?: 0)
+                val fill = item.fullText.ifBlank { item.text }
+                suppressComposeWatcher = true
+                try {
+                    binding.composeBox.setText(fill)
+                    binding.composeBox.setSelection(binding.composeBox.text?.length ?: 0)
+                } finally {
+                    suppressComposeWatcher = false
+                }
+                prefs.draft = fill
+                refreshCounter()
                 binding.composeBox.requestFocus()
             },
             onResend = { item ->
@@ -75,11 +92,13 @@ class MainActivity : AppCompatActivity() {
         binding.portField.setText(prefs.port.toString())
         binding.tokenField.setText(prefs.token)
         binding.sfxSwitch.isChecked = prefs.sendSfx
+        binding.streamSwitch.isChecked = prefs.liveStream
         binding.autoTypingSwitch.isChecked = prefs.autoTyping
         binding.autoSplitSwitch.isChecked = prefs.autoSplit
         binding.composeBox.setText(prefs.draft)
 
         // Bug fix vs v1: refresh counter immediately after restoring draft!
+        refreshStreamUi()
         refreshCounter()
         renderPresets(emptyList())
 
@@ -87,10 +106,15 @@ class MainActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
+                if (suppressComposeWatcher) return
                 val content = s?.toString().orEmpty()
                 prefs.draft = content
                 refreshCounter()
-                handleAutoTyping(content.isNotBlank())
+                if (binding.streamSwitch.isChecked) {
+                    handleLiveStreamInput(content, immediate = false)
+                } else {
+                    handleAutoTyping(content.isNotBlank())
+                }
             }
         })
 
@@ -107,6 +131,28 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.sfxSwitch.setOnCheckedChangeListener { _, checked -> prefs.sendSfx = checked }
+        binding.streamSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.liveStream = checked
+            refreshStreamUi()
+            refreshCounter()
+            if (checked) {
+                cancelTyping(notifyServer = true)
+                currentStreamId = nextStreamId()
+                val cur = binding.composeBox.text?.toString().orEmpty()
+                if (cur.isNotBlank()) handleLiveStreamInput(cur, immediate = true)
+            } else {
+                streamDebounceJob?.cancel()
+                if (hasLocalStream) {
+                    val sid = currentStreamId
+                    currentStreamId = nextStreamId()
+                    hasLocalStream = false
+                    val c = client
+                    if (c != null) {
+                        lifecycleScope.launch { c.streamCancel(streamId = sid, finalizeSilent = true) }
+                    }
+                }
+            }
+        }
         binding.autoTypingSwitch.setOnCheckedChangeListener { _, checked ->
             prefs.autoTyping = checked
             if (!checked) cancelTyping(notifyServer = true)
@@ -122,6 +168,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.clearButton.setOnClickListener { clearChatbox() }
         binding.stopStickyButton.setOnClickListener { stopSticky() }
+        binding.stopStreamButton.setOnClickListener { stopStream() }
         binding.clearHistoryButton.setOnClickListener { clearHistory() }
 
         binding.settingsToggle.setOnClickListener {
@@ -160,6 +207,7 @@ class MainActivity : AppCompatActivity() {
         verifyJob?.cancel()
         discoverJob?.cancel()
         typingOffJob?.cancel()
+        streamDebounceJob?.cancel()
         super.onDestroy()
     }
 
@@ -199,9 +247,17 @@ class MainActivity : AppCompatActivity() {
         prefs.port = port
         prefs.token = binding.tokenField.text.toString().trim()
         prefs.sendSfx = binding.sfxSwitch.isChecked
+        prefs.liveStream = binding.streamSwitch.isChecked
         prefs.autoTyping = binding.autoTypingSwitch.isChecked
         prefs.autoSplit = binding.autoSplitSwitch.isChecked
         buildClient()
+    }
+
+    private fun refreshStreamUi() {
+        val on = binding.streamSwitch.isChecked
+        binding.composeBox.hint = getString(if (on) R.string.hint_compose_stream else R.string.hint_compose)
+        binding.composeBox.setBackgroundColor(if (on) 0xFF122026.toInt() else 0xFF151923.toInt())
+        binding.sendButton.text = getString(if (on) R.string.send_commit else R.string.send)
     }
 
     private fun codePointLength(text: String): Int = text.codePointCount(0, text.length)
@@ -213,19 +269,26 @@ class MainActivity : AppCompatActivity() {
         val text = binding.composeBox.text?.toString().orEmpty()
         val chars = codePointLength(text)
         val lines = lineCount(text)
+        val streamOn = binding.streamSwitch.isChecked
         val splitOn = binding.autoSplitSwitch.isChecked && !binding.stickySwitch.isChecked
         val over = chars > maxChars || lines > maxLines
-        val blocked = over && !splitOn
+        val blocked = over && !splitOn && !streamOn
 
         val base = if (lines > 1) {
             getString(R.string.counter_lines_format, chars, maxChars, lines, maxLines)
         } else {
             getString(R.string.counter_format, chars, maxChars)
         }
-        binding.countLabel.text = if (over && splitOn) base + getString(R.string.counter_will_split) else base
+        binding.countLabel.text = when {
+            over && streamOn && splitOn -> base + getString(R.string.counter_stream_split)
+            over && streamOn -> base + getString(R.string.counter_stream_rolling)
+            over && splitOn -> base + getString(R.string.counter_will_split)
+            else -> base
+        }
         binding.countLabel.setTextColor(
             when {
                 blocked -> 0xFFF85149.toInt()
+                over && streamOn -> 0xFF2DD4BF.toInt()
                 over && splitOn -> 0xFFE3B341.toInt()
                 else -> 0xFF8A93A6.toInt()
             }
@@ -321,6 +384,14 @@ class MainActivity : AppCompatActivity() {
             binding.chunkBanner.text = getString(R.string.chunk_progress, st.chunkCurrent, st.chunkTotal)
         } else {
             binding.chunkBanner.visibility = View.GONE
+        }
+
+        if (st.streamActive) {
+            binding.streamBanner.visibility = View.VISIBLE
+            binding.streamText.text = getString(R.string.stream_active_prefix, st.streamText)
+        } else {
+            binding.streamBanner.visibility = View.GONE
+            hasLocalStream = false
         }
     }
 
@@ -448,6 +519,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun handleLiveStreamInput(content: String, immediate: Boolean) {
+        val c = client ?: return
+        streamDebounceJob?.cancel()
+        if (content.isBlank()) {
+            if (hasLocalStream) {
+                hasLocalStream = false
+                val sid = currentStreamId
+                lifecycleScope.launch { c.streamUpdate("", streamId = sid) }
+            }
+            return
+        }
+        val sid = currentStreamId
+        streamDebounceJob = lifecycleScope.launch {
+            if (!immediate) delay(180L)
+            hasLocalStream = true
+            c.streamUpdate(content, streamId = sid)
+        }
+    }
+
     private fun sendText(text: String, clearAfter: Boolean) {
         val c = client ?: return
         if (text.isBlank()) return
@@ -457,18 +547,43 @@ class MainActivity : AppCompatActivity() {
         val sticky = binding.stickySwitch.isChecked
         val split = binding.autoSplitSwitch.isChecked && !sticky
         val sfx = binding.sfxSwitch.isChecked
+        val useStreamEnd = clearAfter && binding.streamSwitch.isChecked
+        val sid = if (useStreamEnd) {
+            streamDebounceJob?.cancel()
+            val prev = currentStreamId
+            currentStreamId = nextStreamId()
+            hasLocalStream = false
+            prev
+        } else null
 
         lifecycleScope.launch {
-            val r = c.say(text, sfx = sfx, split = split, sticky = sticky)
+            val r = if (useStreamEnd) {
+                c.streamEnd(text, streamId = sid, sfx = sfx, split = split, sticky = sticky)
+            } else {
+                c.say(text, sfx = sfx, split = split, sticky = sticky)
+            }
             if (r.ok) {
                 if (clearAfter) {
-                    binding.composeBox.setText("")
+                    suppressComposeWatcher = true
+                    try {
+                        binding.composeBox.setText("")
+                    } finally {
+                        suppressComposeWatcher = false
+                    }
                     prefs.draft = ""
                 }
-                val msg = when {
-                    r.sticky -> getString(R.string.toast_sticky_started)
-                    r.chunks > 1 -> getString(R.string.toast_split_started, r.chunks)
-                    else -> getString(R.string.status_sent)
+                val msg = if (useStreamEnd) {
+                    when {
+                        r.sticky -> getString(R.string.toast_stream_sticky_started)
+                        r.chunks > 1 -> getString(R.string.toast_stream_split_started, r.chunks)
+                        else -> getString(R.string.toast_stream_committed)
+                    }
+                } else {
+                    when {
+                        r.sticky -> getString(R.string.toast_sticky_started)
+                        r.chunks > 1 -> getString(R.string.toast_split_started, r.chunks)
+                        else -> getString(R.string.status_sent)
+                    }
                 }
                 toast(msg)
             } else {
@@ -481,6 +596,9 @@ class MainActivity : AppCompatActivity() {
     private fun clearChatbox() {
         val c = client ?: return
         cancelTyping(notifyServer = false)
+        streamDebounceJob?.cancel()
+        currentStreamId = nextStreamId()
+        hasLocalStream = false
         lifecycleScope.launch {
             val r = c.clear()
             toast(if (r.ok) getString(R.string.toast_cleared) else getString(R.string.toast_failed, r.error ?: "?"))
@@ -492,6 +610,21 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val r = c.stopSticky()
             if (r.ok) toast(getString(R.string.toast_sticky_stopped))
+        }
+    }
+
+    private fun stopStream() {
+        val c = client ?: return
+        streamDebounceJob?.cancel()
+        val sid = if (hasLocalStream) {
+            val prev = currentStreamId
+            currentStreamId = nextStreamId()
+            hasLocalStream = false
+            prev
+        } else null
+        lifecycleScope.launch {
+            val r = c.streamCancel(streamId = sid, finalizeSilent = true)
+            if (r.ok) toast(getString(R.string.toast_stream_stopped))
         }
     }
 

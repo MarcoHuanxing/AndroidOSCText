@@ -71,7 +71,10 @@ const APP_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 1
  *   GET    /api/auth/verify     -> authenticated snapshot (limits, state, presets, history)
  *   GET    /api/info            -> public LAN addresses + limits
  *   POST   /api/say             -> { text, sfx?, sendNow?, split?, sticky? }
- *   POST   /api/clear           -> silently clear chatbox & cancel sticky/chunks
+ *   POST   /api/stream          -> { text, streamId?, suffix?, intervalMs?, idleMs? }
+ *   POST   /api/stream/end      -> { text?, streamId?, sfx?, sendNow?, split?, sticky? }
+ *   POST   /api/stream/cancel   -> { streamId?, clear?, finalizeSilent? }
+ *   POST   /api/clear           -> silently clear chatbox & cancel sticky/stream/chunks
  *   POST   /api/typing          -> { on }
  *   POST   /api/sticky/stop     -> stop sticky keep-alive loop
  *   GET    /api/history         -> recent messages (auth)
@@ -119,6 +122,9 @@ function createServer(cfg, chatbox, log = console) {
     chunkIntervalMs: cfg.chunkIntervalMs,
     typingHoldMs: cfg.typingHoldMs,
     stickyIntervalMs: cfg.stickyIntervalMs,
+    streamIntervalMs: cfg.streamIntervalMs,
+    streamSuffix: cfg.streamSuffix,
+    streamIdleMs: cfg.streamIdleMs,
   });
 
   const snapshot = () => ({
@@ -152,6 +158,44 @@ function createServer(cfg, chatbox, log = console) {
         } else if (msg.type === 'sticky_stop') {
           chatbox.stopSticky();
           client.sendJson({ type: 'ack', id: reqId, ok: true });
+        } else if (msg.type === 'stream_update') {
+          const text = typeof msg.text === 'string' ? msg.text : '';
+          const result = await chatbox.streamUpdate(text, {
+            streamId: msg.streamId,
+            suffix: typeof msg.suffix === 'string' ? msg.suffix : undefined,
+            intervalMs: msg.intervalMs,
+            idleMs: msg.idleMs,
+          });
+          client.sendJson({ type: 'ack', id: reqId, ok: true, result });
+        } else if (msg.type === 'stream_end') {
+          const text = typeof msg.text === 'string' ? msg.text : '';
+          const result = await chatbox.streamEnd(text, {
+            streamId: msg.streamId,
+            sendNow: msg.sendNow ?? cfg.sendNow,
+            sfx: msg.sfx ?? cfg.sfx,
+            split: !!msg.split,
+            sticky: !!msg.sticky,
+          });
+          if (result.committed && result.text) {
+            pushHistory({
+              id: crypto.randomBytes(6).toString('hex'),
+              at: Date.now(),
+              text: result.text,
+              fullText: result.rawText || chatbox.clean(text || result.text).trim(),
+              chars: Array.from(result.text).length,
+              chunks: result.chunks || 1,
+              sticky: !!result.sticky,
+              streamed: true,
+            });
+          }
+          client.sendJson({ type: 'ack', id: reqId, ok: true, result });
+        } else if (msg.type === 'stream_cancel') {
+          const result = await chatbox.streamCancel({
+            streamId: msg.streamId,
+            clear: !!msg.clear,
+            finalizeSilent: !!msg.finalizeSilent,
+          });
+          client.sendJson({ type: 'ack', id: reqId, ok: true, result });
         } else if (msg.type === 'say') {
           const text = typeof msg.text === 'string' ? msg.text : '';
           if (!text.trim()) throw new Error('field "text" is required');
@@ -253,6 +297,68 @@ function createServer(cfg, chatbox, log = console) {
           chars: Array.from(result.text).length,
           chunks: result.chunks || 1,
           sticky: !!result.sticky,
+        });
+        return json(res, 200, { ok: true, ...result });
+      }
+
+      if (route === '/api/stream' && req.method === 'POST') {
+        if (!requireAuth(req, res, url)) return;
+        const raw = await readBody(req);
+        let payload = {};
+        try { payload = raw ? JSON.parse(raw) : {}; } catch {
+          return json(res, 400, { ok: false, error: 'invalid JSON body' });
+        }
+        const text = typeof payload.text === 'string' ? payload.text : '';
+        const result = await chatbox.streamUpdate(text, {
+          streamId: payload.streamId,
+          suffix: typeof payload.suffix === 'string' ? payload.suffix : undefined,
+          intervalMs: payload.intervalMs,
+          idleMs: payload.idleMs,
+        });
+        return json(res, 200, { ok: true, ...result });
+      }
+
+      if (route === '/api/stream/end' && req.method === 'POST') {
+        if (!requireAuth(req, res, url)) return;
+        const raw = await readBody(req);
+        let payload = {};
+        try { payload = raw ? JSON.parse(raw) : {}; } catch {
+          return json(res, 400, { ok: false, error: 'invalid JSON body' });
+        }
+        const text = typeof payload.text === 'string' ? payload.text : '';
+        const result = await chatbox.streamEnd(text, {
+          streamId: payload.streamId,
+          sendNow: payload.sendNow ?? cfg.sendNow,
+          sfx: payload.sfx ?? cfg.sfx,
+          split: !!payload.split,
+          sticky: !!payload.sticky,
+        });
+        if (result.committed && result.text) {
+          pushHistory({
+            id: crypto.randomBytes(6).toString('hex'),
+            at: Date.now(),
+            text: result.text,
+            fullText: result.rawText || chatbox.clean(text || result.text).trim(),
+            chars: Array.from(result.text).length,
+            chunks: result.chunks || 1,
+            sticky: !!result.sticky,
+            streamed: true,
+          });
+        }
+        return json(res, 200, { ok: true, ...result });
+      }
+
+      if (route === '/api/stream/cancel' && req.method === 'POST') {
+        if (!requireAuth(req, res, url)) return;
+        const raw = await readBody(req);
+        let payload = {};
+        try { payload = raw ? JSON.parse(raw) : {}; } catch {
+          return json(res, 400, { ok: false, error: 'invalid JSON body' });
+        }
+        const result = await chatbox.streamCancel({
+          streamId: payload.streamId,
+          clear: !!payload.clear,
+          finalizeSilent: !!payload.finalizeSilent,
         });
         return json(res, 200, { ok: true, ...result });
       }

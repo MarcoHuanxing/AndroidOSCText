@@ -120,6 +120,9 @@ async function main(args = userArgs()) {
     chunkIntervalMs: cfg.chunkIntervalMs,
     typingHoldMs: cfg.typingHoldMs,
     stickyIntervalMs: cfg.stickyIntervalMs,
+    streamIntervalMs: cfg.streamIntervalMs,
+    streamSuffix: cfg.streamSuffix,
+    streamIdleMs: cfg.streamIdleMs,
   });
   chatbox.on('error', (err) => console.error('[osc] socket error:', err.message));
   await chatbox.open();

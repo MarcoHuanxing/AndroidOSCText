@@ -33,6 +33,7 @@ function render(cfg, opts = {}) {
     --bg: #0d1017; --card: #151923; --card2: #1c2230; --line: #272f40;
     --fg: #eef1f7; --dim: #8b95aa; --accent: #4c8dff; --accent2: #3b76e5;
     --ok: #3fb950; --warn: #e3b341; --err: #f85149; --purple: #a371f7;
+    --stream: #2dd4bf;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); }
@@ -74,6 +75,13 @@ function render(cfg, opts = {}) {
   }
   .chunk-bar.show { display: flex; }
 
+  .stream-bar {
+    display: none; align-items: center; gap: 8px; background: rgba(45,212,191,.12);
+    border: 1px solid rgba(45,212,191,.42); border-radius: 12px; padding: 8px 12px; font-size: 13px; color: #99f6e4;
+  }
+  .stream-bar.show { display: flex; }
+  .stream-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #ccfbf1; }
+
   .presets-wrap { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
   .presets-wrap::-webkit-scrollbar { display: none; }
   .chip {
@@ -89,9 +97,12 @@ function render(cfg, opts = {}) {
     border-radius: 12px; padding: 11px 12px; font: 16px/1.45 inherit; outline: none;
   }
   textarea:focus { border-color: var(--accent); }
+  textarea.streaming { border-color: rgba(45,212,191,.6); box-shadow: 0 0 0 2px rgba(45,212,191,.12); }
+  textarea.streaming:focus { border-color: var(--stream); }
   .meta { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 12px; color: var(--dim); }
   .meta .over { color: var(--err); font-weight: 600; }
   .meta .split-hint { color: var(--warn); }
+  .meta .stream-hint { color: var(--stream); }
 
   .toggles { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 10px; font-size: 13px; color: var(--dim); }
   .toggles label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; }
@@ -180,6 +191,12 @@ function render(cfg, opts = {}) {
     <span id="chunkText">正在分段发送…</span>
   </div>
 
+  <div class="stream-bar" id="streamBar">
+    <span>⚡ 流式输出中：</span>
+    <span class="stream-text" id="streamText"></span>
+    <button class="icon-btn" id="stopStreamBtn" style="padding:4px 9px;font-size:12px">结束</button>
+  </div>
+
   <div class="presets-wrap" id="presetsBar"></div>
 
   <div class="card">
@@ -190,6 +207,7 @@ function render(cfg, opts = {}) {
     </div>
     <div class="toggles">
       <label><input type="checkbox" id="optSfx" checked> 提示音</label>
+      <label><input type="checkbox" id="optStream"> 流式输出</label>
       <label><input type="checkbox" id="optTyping" checked> 自动打字中(…)</label>
       <label><input type="checkbox" id="optSplit" checked> 长文分段</label>
       <label><input type="checkbox" id="optSticky"> 常驻挂牌</label>
@@ -245,6 +263,7 @@ function render(cfg, opts = {}) {
   var connBadge = $('connBadge'), connText = $('connText'), authCard = $('authCard');
   var tokenInput = $('tokenInput'), stickyBar = $('stickyBar'), stickyText = $('stickyText');
   var chunkBar = $('chunkBar'), chunkText = $('chunkText');
+  var streamBar = $('streamBar'), streamText = $('streamText'), statusHint = $('statusHint');
 
   // Restore URL pairing token if present
   var params = new URLSearchParams(location.search);
@@ -259,6 +278,7 @@ function render(cfg, opts = {}) {
 
   // Restore toggles & draft
   $('optSfx').checked = localStorage.getItem('aost.sfx') !== '0';
+  $('optStream').checked = localStorage.getItem('aost.stream') === '1';
   $('optTyping').checked = localStorage.getItem('aost.typing') !== '0';
   $('optSplit').checked = localStorage.getItem('aost.split') !== '0';
   inputBox.value = localStorage.getItem('aost.draft') || '';
@@ -271,6 +291,42 @@ function render(cfg, opts = {}) {
     };
   });
   $('optSticky').onchange = updateCounter;
+
+  var streamSeq = 0, isComposing = false, streamDebounceTimer = null, hasLocalStream = false;
+  function nextStreamId() { return 'w_' + Date.now().toString(36) + '_' + (++streamSeq); }
+  var currentStreamId = nextStreamId();
+
+  function refreshStreamUi() {
+    var on = $('optStream').checked;
+    inputBox.classList.toggle('streaming', on);
+    inputBox.placeholder = on
+      ? '流式输出已开启：边打字或语音输入边实时同步到头顶，点“定稿发送”完成…'
+      : '输入要显示在 VRChat Chatbox 的文字…';
+    sendBtn.textContent = on ? '定稿发送' : '发送';
+    statusHint.textContent = on ? '边打边显 · Ctrl+Enter 定稿' : 'Ctrl+Enter 发送';
+  }
+
+  $('optStream').onchange = function () {
+    var on = $('optStream').checked;
+    localStorage.setItem('aost.stream', on ? '1' : '0');
+    refreshStreamUi();
+    updateCounter();
+    if (on) {
+      clearTimeout(typingOffTimer);
+      lastTypingPulse = 0;
+      sendTyping(false);
+      currentStreamId = nextStreamId();
+      if (inputBox.value.trim()) scheduleStreamUpdate(0);
+    } else {
+      clearTimeout(streamDebounceTimer);
+      if (hasLocalStream) {
+        var sid = currentStreamId;
+        currentStreamId = nextStreamId();
+        hasLocalStream = false;
+        sendStreamCancel(sid, false, true);
+      }
+    }
+  };
 
   var toastTimer = null;
   function toast(msg) {
@@ -297,13 +353,16 @@ function render(cfg, opts = {}) {
     var val = inputBox.value;
     var n = cpLen(val);
     var lines = val ? val.split('\\n').length : 1;
+    var streamOn = $('optStream').checked;
     var splitOn = $('optSplit').checked && !$('optSticky').checked;
     var over = (n > MAX || lines > MAXLINES);
-    var blocked = over && !splitOn;
+    var blocked = over && !splitOn && !streamOn;
     var label = n + ' / ' + MAX + (lines > 1 ? ' · ' + lines + '/' + MAXLINES + '行' : '');
-    if (over && splitOn) label += '（将自动分段）';
+    if (over && streamOn && splitOn) label += '（流式滚动 · 发送将分段）';
+    else if (over && streamOn) label += '（流式滚动末尾）';
+    else if (over && splitOn) label += '（将自动分段）';
     counter.textContent = label;
-    counter.className = blocked ? 'over' : (over && splitOn ? 'split-hint' : '');
+    counter.className = blocked ? 'over' : (over && streamOn ? 'stream-hint' : (over && splitOn ? 'split-hint' : ''));
     sendBtn.disabled = !val.trim() || blocked;
   }
 
@@ -321,6 +380,13 @@ function render(cfg, opts = {}) {
       chunkBar.classList.add('show');
     } else {
       chunkBar.classList.remove('show');
+    }
+    if (st.stream && st.stream.active) {
+      streamText.textContent = st.stream.displayText || st.stream.text || '';
+      streamBar.classList.add('show');
+    } else {
+      streamBar.classList.remove('show');
+      hasLocalStream = false;
     }
   }
 
@@ -385,7 +451,10 @@ function render(cfg, opts = {}) {
       body.textContent = it.fullText || it.text;
       var meta = document.createElement('div');
       meta.className = 'hist-time';
-      meta.textContent = fmtTime(it.at) + (it.chunks > 1 ? ' · ' + it.chunks + '段' : '') + (it.sticky ? ' · 常驻' : '');
+      meta.textContent = fmtTime(it.at)
+        + (it.chunks > 1 ? ' · ' + it.chunks + '段' : '')
+        + (it.sticky ? ' · 常驻' : '')
+        + (it.streamed ? ' · 流式' : '');
       body.appendChild(meta);
       body.onclick = function () {
         inputBox.value = it.fullText || it.text;
@@ -499,21 +568,87 @@ function render(cfg, opts = {}) {
     }
   }
 
+  // ---- Live stream helpers ----
+  function sendStreamUpdate(text, sid) {
+    var payload = { type: 'stream_update', text: text, streamId: sid || currentStreamId };
+    if (wsConnected && ws && ws.readyState === 1) {
+      ws.send(JSON.stringify(payload));
+    } else {
+      fetch('/api/stream', {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+        body: JSON.stringify({ text: text, streamId: payload.streamId }),
+      }).catch(function () {});
+    }
+  }
+
+  function sendStreamCancel(sid, clear, finalizeSilent) {
+    var body = { streamId: sid, clear: !!clear, finalizeSilent: !!finalizeSilent };
+    if (wsConnected && ws && ws.readyState === 1) {
+      ws.send(JSON.stringify(Object.assign({ type: 'stream_cancel' }, body)));
+    } else {
+      fetch('/api/stream/cancel', {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+        body: JSON.stringify(body),
+      }).catch(function () {});
+    }
+  }
+
+  function scheduleStreamUpdate(delayMs) {
+    clearTimeout(streamDebounceTimer);
+    if (!$('optStream').checked) return;
+    var val = inputBox.value;
+    if (!val.trim()) {
+      if (hasLocalStream) {
+        hasLocalStream = false;
+        sendStreamUpdate('', currentStreamId);
+      }
+      return;
+    }
+    var run = function () {
+      if (!$('optStream').checked) return;
+      var latest = inputBox.value;
+      if (!latest.trim()) {
+        if (hasLocalStream) {
+          hasLocalStream = false;
+          sendStreamUpdate('', currentStreamId);
+        }
+        return;
+      }
+      hasLocalStream = true;
+      sendStreamUpdate(latest, currentStreamId);
+    };
+    if (!delayMs) run();
+    else streamDebounceTimer = setTimeout(run, delayMs);
+  }
+
   // ---- Send / Clear / Sticky ----
   function doSend(text, clearInput) {
     if (!text || !text.trim()) return;
     sendBtn.disabled = true;
     clearTimeout(typingOffTimer);
     lastTypingPulse = 0;
-    fetch('/api/say', {
+
+    var useStreamEnd = clearInput && $('optStream').checked;
+    var endpoint = useStreamEnd ? '/api/stream/end' : '/api/say';
+    var payload = {
+      text: text,
+      sfx: $('optSfx').checked,
+      split: $('optSplit').checked && !$('optSticky').checked,
+      sticky: $('optSticky').checked,
+    };
+    if (useStreamEnd) {
+      clearTimeout(streamDebounceTimer);
+      payload.streamId = currentStreamId;
+      currentStreamId = nextStreamId();
+      hasLocalStream = false;
+    }
+
+    fetch(endpoint, {
       method: 'POST',
       headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
-      body: JSON.stringify({
-        text: text,
-        sfx: $('optSfx').checked,
-        split: $('optSplit').checked && !$('optSticky').checked,
-        sticky: $('optSticky').checked,
-      }),
+      body: JSON.stringify(payload),
     })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (o) {
@@ -522,7 +657,11 @@ function render(cfg, opts = {}) {
           inputBox.value = '';
           localStorage.setItem('aost.draft', '');
         }
-        toast(o.j.sticky ? '已开启常驻挂牌' : o.j.chunks > 1 ? '开始分段发送（共 ' + o.j.chunks + ' 段）' : '已发送');
+        if (useStreamEnd) {
+          toast(o.j.sticky ? '已定稿并开启常驻' : o.j.chunks > 1 ? '已定稿分段发送（共 ' + o.j.chunks + ' 段）' : '已定稿发送');
+        } else {
+          toast(o.j.sticky ? '已开启常驻挂牌' : o.j.chunks > 1 ? '开始分段发送（共 ' + o.j.chunks + ' 段）' : '已发送');
+        }
       })
       .catch(function (e) { toast('发送失败：' + e.message); })
       .finally(function () { updateCounter(); });
@@ -530,6 +669,9 @@ function render(cfg, opts = {}) {
 
   sendBtn.onclick = function () { doSend(inputBox.value, true); };
   clearBtn.onclick = function () {
+    clearTimeout(streamDebounceTimer);
+    currentStreamId = nextStreamId();
+    hasLocalStream = false;
     fetch('/api/clear', { method: 'POST', headers: authHeaders() })
       .then(function (r) { return r.json(); })
       .then(function (j) { if (j.ok) toast('已清空 Chatbox'); })
@@ -538,6 +680,19 @@ function render(cfg, opts = {}) {
   $('stopStickyBtn').onclick = function () {
     fetch('/api/sticky/stop', { method: 'POST', headers: authHeaders() })
       .then(function () { toast('已停止常驻'); });
+  };
+  $('stopStreamBtn').onclick = function () {
+    clearTimeout(streamDebounceTimer);
+    var sid = hasLocalStream ? currentStreamId : null;
+    if (hasLocalStream) currentStreamId = nextStreamId();
+    hasLocalStream = false;
+    var body = { finalizeSilent: true };
+    if (sid) body.streamId = sid;
+    fetch('/api/stream/cancel', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+      body: JSON.stringify(body),
+    }).then(function () { toast('已结束流式输出'); });
   };
   $('clearHistBtn').onclick = function () {
     fetch('/api/history', { method: 'DELETE', headers: authHeaders() });
@@ -548,10 +703,25 @@ function render(cfg, opts = {}) {
     connect();
   };
 
-  inputBox.addEventListener('input', function () {
+  inputBox.addEventListener('compositionstart', function () { isComposing = true; });
+  inputBox.addEventListener('compositionend', function () {
+    isComposing = false;
+    if ($('optStream').checked) scheduleStreamUpdate(40);
+  });
+  inputBox.addEventListener('input', function (e) {
     localStorage.setItem('aost.draft', inputBox.value);
     updateCounter();
-    notifyTyping(inputBox.value.trim().length > 0);
+    if ($('optStream').checked) {
+      if (!inputBox.value.trim()) {
+        scheduleStreamUpdate(0);
+        return;
+      }
+      var data = (e && typeof e.data === 'string') ? e.data : '';
+      if (isComposing && data && /^[a-zA-Z' ]+$/.test(data)) return;
+      scheduleStreamUpdate(180);
+    } else {
+      notifyTyping(inputBox.value.trim().length > 0);
+    }
   });
   inputBox.addEventListener('keydown', function (e) {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -587,6 +757,7 @@ function render(cfg, opts = {}) {
   $('closeQrBtn').onclick = function () { $('qrModal').classList.remove('show'); };
   $('qrModal').onclick = function (e) { if (e.target === $('qrModal')) $('qrModal').classList.remove('show'); };
 
+  refreshStreamUi();
   updateCounter();
   connect();
 })();
